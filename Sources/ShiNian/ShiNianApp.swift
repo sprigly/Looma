@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let isUpdateRestart = MainActor.assumeIsolated { AppUpdateManager.shared.isApplyingUpdateRestart }
+        if isUpdateRestart {
+            return .terminateNow
+        }
         guard !isFinishingQuitBackup else { return .terminateLater }
         let needsQuitBackup = MainActor.assumeIsolated { () -> Bool in
             let store = AppStore.shared

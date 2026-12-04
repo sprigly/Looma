@@ -203,7 +203,13 @@ struct MainShellView: View {
                             .foregroundStyle(DS.inkTertiary)
                             .lineLimit(1)
                         Button {
-                            if updateManager.hasUnignoredUpdate(in: store.settings),
+                            if updateManager.isReadyToRestart {
+                                if let release = updateManager.availableRelease {
+                                    updateManager.presentedRelease = release
+                                } else {
+                                    updateManager.restartAndApplyUpdate(store: store)
+                                }
+                            } else if updateManager.hasUnignoredUpdate(in: store.settings),
                                let release = updateManager.availableRelease {
                                 updateManager.downloadState = .idle
                                 updateManager.presentedRelease = release
@@ -218,7 +224,14 @@ struct MainShellView: View {
                                 Text(AppVersionInfo.displayVersion)
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(DS.inkTertiary)
-                                if updateManager.hasUnignoredUpdate(in: store.settings) {
+                                if updateManager.isReadyToRestart {
+                                    Circle()
+                                        .fill(DS.sage)
+                                        .frame(width: 5, height: 5)
+                                    Text("重启更新")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(DS.sage)
+                                } else if updateManager.hasUnignoredUpdate(in: store.settings) {
                                     Circle()
                                         .fill(DS.warmAmber)
                                         .frame(width: 5, height: 5)

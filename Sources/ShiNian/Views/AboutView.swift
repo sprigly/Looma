@@ -191,7 +191,14 @@ struct AboutView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 8) {
-                    if let release = updateManager.availableRelease {
+                    if updateManager.isReadyToRestart {
+                        Button {
+                            updateManager.restartAndApplyUpdate(store: store)
+                        } label: {
+                            Label("立即重启并更新", systemImage: "arrow.clockwise.circle.fill")
+                        }
+                        .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.sage, border: .clear))
+                    } else if let release = updateManager.availableRelease {
                         if updateManager.isSkipped(release, in: store.settings) {
                             Button("恢复提醒") {
                                 updateManager.clearSkippedVersion(store: store)

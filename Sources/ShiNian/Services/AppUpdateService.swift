@@ -39,7 +39,9 @@ enum AppUpdateStatus: Equatable {
 enum AppUpdateDownloadState: Equatable {
     case idle
     case downloading(progress: Double, downloadedBytes: Int64, totalBytes: Int64)
-    case downloaded(fileURL: URL)
+    case preparing(String)
+    case readyToRestart(stagedAppURL: URL, targetAppURL: URL, stagingDirURL: URL, displayVersion: String)
+    case downloadedDMG(fileURL: URL)
     case failed(String)
 }
 
@@ -52,6 +54,9 @@ enum AppUpdateError: LocalizedError, Equatable {
     case invalidResponse
     case noReleaseAsset
     case unsafeDownloadURL
+    case mountFailed(String)
+    case invalidAppBundle(String)
+    case installPreparationFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -67,11 +72,20 @@ enum AppUpdateError: LocalizedError, Equatable {
             return "当前版本未附带安装包，请前往 GitHub 页面下载。"
         case .unsafeDownloadURL:
             return "下载地址校验未通过，已取消下载。"
+        case .mountFailed(let detail):
+            return "挂载安装包失败：\(detail)"
+        case .invalidAppBundle(let detail):
+            return "新版应用完整性校验未通过：\(detail)"
+        case .installPreparationFailed(let detail):
+            return "准备更新失败：\(detail)"
         }
     }
 }
 
 enum AppUpdateService {
+
+    static let expectedBundleIdentifier = "com.looma.macos"
+    static let expectedExecutableName = "Looma"
 
     /// Compare two version strings (supports `v1.10.0`, `2.0.0`, `2.0`, `2.0.0-beta.1`).
     /// Stable releases always rank higher than prereleases of the same numeric core.
@@ -133,6 +147,192 @@ enum AppUpdateService {
             || host == "api.github.com"
             || host == "objects.githubusercontent.com"
             || host.hasSuffix(".githubusercontent.com")
+    }
+
+    // MARK: - In-Place Self-Update Verification & Staging (Codex-Style Restart-to-Update)
+
+    /// Resolves a writable destination `.app` URL for in-place replacement.
+    /// Returns `nil` when neither the running app directory nor `/Applications` is writable (triggers DMG fallback).
+    static func resolveWritableInstallTarget(
+        currentBundleURL: URL = Bundle.main.bundleURL,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let standardized = currentBundleURL.standardizedFileURL
+        if standardized.pathExtension.lowercased() == "app",
+           !standardized.path.hasPrefix("/Volumes/"),
+           !standardized.path.contains("/AppTranslocation/") {
+            let parentDir = standardized.deletingLastPathComponent()
+            if fileManager.isWritableFile(atPath: parentDir.path) {
+                return standardized
+            }
+        }
+        let applicationsDir = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        if fileManager.isWritableFile(atPath: applicationsDir.path) {
+            return applicationsDir.appendingPathComponent("拾光 · Looma.app", isDirectory: true)
+        }
+        return nil
+    }
+
+    /// Validates that a `.app` bundle matches Looma's bundle identifier, executable, and optional strict codesign.
+    static func validateAppBundle(at appURL: URL, verifyCodeSign: Bool = true) throws {
+        let fm = FileManager.default
+        let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let plistData = try? Data(contentsOf: infoPlistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any] else {
+            throw AppUpdateError.invalidAppBundle("缺少有效的 Info.plist")
+        }
+        let bundleId = (plist["CFBundleIdentifier"] as? String) ?? ""
+        let execName = (plist["CFBundleExecutable"] as? String) ?? ""
+        guard bundleId == expectedBundleIdentifier else {
+            throw AppUpdateError.invalidAppBundle("Bundle ID 不匹配（\(bundleId)）")
+        }
+        guard execName == expectedExecutableName else {
+            throw AppUpdateError.invalidAppBundle("可执行文件名不匹配（\(execName)）")
+        }
+        let execURL = appURL.appendingPathComponent("Contents/MacOS/\(execName)")
+        guard fm.isExecutableFile(atPath: execURL.path) else {
+            throw AppUpdateError.invalidAppBundle("缺少可执行主程序")
+        }
+        if verifyCodeSign {
+            let result = runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", appURL.path])
+            if result.status != 0 {
+                throw AppUpdateError.invalidAppBundle("签名校验未通过：\(result.stderr.isEmpty ? "exit \(result.status)" : result.stderr)")
+            }
+        }
+    }
+
+    /// Silently mounts a downloaded `.dmg` (`-nobrowse`), validates `拾光 · Looma.app`, copies it via `ditto`
+    /// into a same-filesystem staging folder next to `targetAppURL`, strips quarantine, and cleanly unmounts the DMG.
+    static func stageAppFromDMG(
+        dmgURL: URL,
+        targetAppURL: URL
+    ) throws -> (stagedAppURL: URL, stagingDirURL: URL) {
+        let fm = FileManager.default
+        let mountDir = fm.temporaryDirectory.appendingPathComponent("looma-mount-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: mountDir, withIntermediateDirectories: true)
+
+        defer {
+            _ = runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-force", "-quiet"])
+            try? fm.removeItem(at: mountDir)
+        }
+
+        let attach = runProcess(
+            "/usr/bin/hdiutil",
+            arguments: ["attach", dmgURL.path, "-mountpoint", mountDir.path, "-nobrowse", "-readonly", "-noverify", "-quiet"]
+        )
+        guard attach.status == 0 else {
+            throw AppUpdateError.mountFailed(attach.stderr.isEmpty ? "hdiutil exit \(attach.status)" : attach.stderr)
+        }
+
+        let entries = (try? fm.contentsOfDirectory(at: mountDir, includingPropertiesForKeys: nil)) ?? []
+        guard let mountedAppURL = entries.first(where: { $0.pathExtension.lowercased() == "app" }) else {
+            throw AppUpdateError.invalidAppBundle("DMG 内未找到 .app 应用包")
+        }
+
+        try validateAppBundle(at: mountedAppURL, verifyCodeSign: true)
+
+        let targetParent = targetAppURL.deletingLastPathComponent()
+        let stagingDir = targetParent.appendingPathComponent(".looma-update-stage-\(UUID().uuidString)", isDirectory: true)
+        let stagedAppURL = stagingDir.appendingPathComponent(targetAppURL.lastPathComponent, isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        let copy = runProcess("/usr/bin/ditto", arguments: [mountedAppURL.path, stagedAppURL.path])
+        guard copy.status == 0 else {
+            try? fm.removeItem(at: stagingDir)
+            throw AppUpdateError.installPreparationFailed(copy.stderr.isEmpty ? "ditto exit \(copy.status)" : copy.stderr)
+        }
+
+        // Remove quarantine attribute on staged bundle so relaunch opens smoothly
+        _ = runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", stagedAppURL.path])
+
+        do {
+            try validateAppBundle(at: stagedAppURL, verifyCodeSign: true)
+        } catch {
+            try? fm.removeItem(at: stagingDir)
+            throw error
+        }
+
+        return (stagedAppURL, stagingDir)
+    }
+
+    /// Generates the detached POSIX shell helper script that waits for the running app PID to exit,
+    /// atomically swaps the staged `.app` into place (with automatic rollback on error), and relaunches Looma.
+    static let atomicSwapAndRelaunchScript: String = """
+    OLD_PID="$1"
+    STAGED_APP="$2"
+    TARGET_APP="$3"
+    STAGING_DIR="$4"
+    BACKUP_APP="${TARGET_APP}.looma-updating-backup"
+
+    i=0
+    while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 200 ]; do
+      sleep 0.1
+      i=$((i + 1))
+    done
+
+    rm -rf "$BACKUP_APP"
+    if [ -d "$TARGET_APP" ]; then
+      if ! mv "$TARGET_APP" "$BACKUP_APP"; then
+        exit 1
+      fi
+    fi
+
+    if mv "$STAGED_APP" "$TARGET_APP"; then
+      rm -rf "$BACKUP_APP" "$STAGING_DIR"
+      /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+      /usr/bin/open "$TARGET_APP"
+    else
+      if [ -d "$BACKUP_APP" ]; then
+        mv "$BACKUP_APP" "$TARGET_APP"
+      fi
+      exit 1
+    fi
+    """
+
+    static func launchSwapAndRelaunchHelper(
+        oldPID: Int32,
+        stagedAppURL: URL,
+        targetAppURL: URL,
+        stagingDirURL: URL
+    ) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [
+            "-c",
+            atomicSwapAndRelaunchScript,
+            "looma-updater",
+            String(oldPID),
+            stagedAppURL.path,
+            targetAppURL.path,
+            stagingDirURL.path
+        ]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+    }
+
+    private static func runProcess(_ path: String, arguments: [String]) -> (status: Int32, stdout: String, stderr: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: path)
+        proc.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            return (
+                proc.terminationStatus,
+                String(decoding: outData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
+                String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        } catch {
+            return (-1, "", error.localizedDescription)
+        }
     }
 
     // MARK: - JSON Parsing
@@ -231,7 +431,6 @@ enum AppUpdateService {
 
         let (data, http) = try await performGitHubRequest(url: latestURL, session: session)
         if http.statusCode == 404 {
-            // No published "latest" release yet; fall back to listing recent releases once.
             guard let listURL = URL(string: "https://api.github.com/repos/\(cleanOwner)/\(cleanRepo)/releases?per_page=10") else {
                 return nil
             }
@@ -290,7 +489,6 @@ enum AppUpdateService {
         if s.hasPrefix("v") || s.hasPrefix("V") {
             s = String(s.dropFirst())
         }
-        // Strip build metadata (+...)
         if let plusIdx = s.firstIndex(of: "+") {
             s = String(s[..<plusIdx])
         }
@@ -329,6 +527,7 @@ final class AppUpdateManager: ObservableObject {
     @Published var status: AppUpdateStatus = .idle
     @Published var presentedRelease: GitHubReleaseInfo? = nil
     @Published var downloadState: AppUpdateDownloadState = .idle
+    @Published var isApplyingUpdateRestart: Bool = false
 
     /// Injectable fetcher & current version provider for deterministic unit testing.
     var releaseFetcher: () async throws -> GitHubReleaseInfo? = {
@@ -349,6 +548,11 @@ final class AppUpdateManager: ObservableObject {
             return release
         }
         return nil
+    }
+
+    var isReadyToRestart: Bool {
+        if case .readyToRestart = downloadState { return true }
+        return false
     }
 
     func isSkipped(_ release: GitHubReleaseInfo, in settings: AppSettings) -> Bool {
@@ -397,7 +601,9 @@ final class AppUpdateManager: ObservableObject {
                    AppUpdateService.isNewerVersion(release.normalizedVersion, than: currentVersion) {
                     self.status = .available(release)
                     if manual || !self.isSkipped(release, in: store.settings) {
-                        self.downloadState = .idle
+                        if !self.isReadyToRestart {
+                            self.downloadState = .idle
+                        }
                         self.presentedRelease = release
                     }
                 } else {
@@ -422,7 +628,7 @@ final class AppUpdateManager: ObservableObject {
     }
 
     func skipRelease(_ release: GitHubReleaseInfo, store: AppStore) {
-        cancelDownload()
+        cancelDownloadAndCleanStage()
         store.updateUpdatePreferences(skippedVersion: release.normalizedVersion)
         presentedRelease = nil
         store.showToast(
@@ -438,7 +644,10 @@ final class AppUpdateManager: ObservableObject {
     }
 
     func remindLater() {
-        cancelDownload()
+        // Keep `.readyToRestart` intact so user can restart anytime from sidebar or About!
+        if case .downloading = downloadState {
+            cancelDownload()
+        }
         presentedRelease = nil
     }
 
@@ -446,7 +655,9 @@ final class AppUpdateManager: ObservableObject {
         NSWorkspace.shared.open(release.htmlURL)
     }
 
-    func startDownloadAndOpen(_ release: GitHubReleaseInfo) {
+    /// Downloads the release DMG, verifies & stages the new `.app` silently in the background,
+    /// and transitions to `.readyToRestart` for true one-click Codex-style restart-to-update.
+    func startDownloadAndPrepareUpdate(_ release: GitHubReleaseInfo) {
         guard let asset = release.dmgAsset else {
             openReleasePage(release)
             return
@@ -456,16 +667,16 @@ final class AppUpdateManager: ObservableObject {
             return
         }
 
-        cancelDownload()
+        cancelDownloadAndCleanStage()
         downloadState = .downloading(progress: 0, downloadedBytes: 0, totalBytes: asset.size)
 
         let safeName = sanitizeDMGFileName(asset.name, fallbackVersion: release.normalizedVersion)
-        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let destinationURL = downloadsDir.appendingPathComponent(safeName)
+        let tempDownloadDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("looma-dmg-\(UUID().uuidString)", isDirectory: true)
+        let tempDMGURL = tempDownloadDir.appendingPathComponent(safeName)
 
         let delegate = UpdateDownloadDelegate(
-            destinationURL: destinationURL,
+            destinationURL: tempDMGURL,
             expectedSize: asset.size,
             onProgress: { [weak self] downloaded, total in
                 Task { @MainActor in
@@ -486,11 +697,12 @@ final class AppUpdateManager: ObservableObject {
                     self.downloadSession?.finishTasksAndInvalidate()
                     self.downloadSession = nil
                     self.downloadDelegate = nil
+
                     switch result {
-                    case .success(let fileURL):
-                        self.downloadState = .downloaded(fileURL: fileURL)
-                        NSWorkspace.shared.open(fileURL)
+                    case .success(let downloadedDMGURL):
+                        await self.prepareStagedBundle(from: downloadedDMGURL, safeFileName: safeName, release: release)
                     case .failure(let err):
+                        try? FileManager.default.removeItem(at: tempDownloadDir)
                         if (err as NSError).code == NSURLErrorCancelled {
                             self.downloadState = .idle
                         } else {
@@ -513,6 +725,87 @@ final class AppUpdateManager: ObservableObject {
         task.resume()
     }
 
+    private func prepareStagedBundle(from tempDMGURL: URL, safeFileName: String, release: GitHubReleaseInfo) async {
+        downloadState = .preparing("正在校验签名并解压新版应用…")
+
+        let targetAppURL = AppUpdateService.resolveWritableInstallTarget()
+
+        // If install location isn't writable, fall back cleanly to saving & opening DMG in ~/Downloads
+        guard let targetAppURL else {
+            let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            let fallbackURL = downloadsDir.appendingPathComponent(safeFileName)
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: fallbackURL.path) {
+                    try fm.removeItem(at: fallbackURL)
+                }
+                try fm.moveItem(at: tempDMGURL, to: fallbackURL)
+                try? fm.removeItem(at: tempDMGURL.deletingLastPathComponent())
+                downloadState = .downloadedDMG(fileURL: fallbackURL)
+                NSWorkspace.shared.open(fallbackURL)
+            } catch {
+                downloadState = .failed("保存安装包失败：\(error.localizedDescription)")
+            }
+            return
+        }
+
+        let stagingResult: Result<(stagedAppURL: URL, stagingDirURL: URL), Error> = await Task.detached(priority: .userInitiated) {
+            defer {
+                try? FileManager.default.removeItem(at: tempDMGURL.deletingLastPathComponent())
+            }
+            do {
+                let staged = try AppUpdateService.stageAppFromDMG(dmgURL: tempDMGURL, targetAppURL: targetAppURL)
+                return .success(staged)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch stagingResult {
+        case .success(let staged):
+            downloadState = .readyToRestart(
+                stagedAppURL: staged.stagedAppURL,
+                targetAppURL: targetAppURL,
+                stagingDirURL: staged.stagingDirURL,
+                displayVersion: release.displayVersion
+            )
+        case .failure(let error):
+            downloadState = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Saves all workspace data, spawns the atomic swap-and-relaunch helper, and terminates the current process.
+    func restartAndApplyUpdate(store: AppStore) {
+        guard case .readyToRestart(let stagedAppURL, let targetAppURL, let stagingDirURL, _) = downloadState else {
+            return
+        }
+        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
+            downloadState = .failed("暂存的新版本文件已失效，请重新下载更新。")
+            return
+        }
+
+        // Persist all live workspace state strictly before restarting
+        store.syncProjectDocuments()
+        store.saveToDisk(immediate: true)
+        store.saveSecretsToDisk(immediate: true)
+
+        do {
+            isApplyingUpdateRestart = true
+            try AppUpdateService.launchSwapAndRelaunchHelper(
+                oldPID: ProcessInfo.processInfo.processIdentifier,
+                stagedAppURL: stagedAppURL,
+                targetAppURL: targetAppURL,
+                stagingDirURL: stagingDirURL
+            )
+            NSApp.terminate(nil)
+        } catch {
+            isApplyingUpdateRestart = false
+            downloadState = .failed("启动自动更新替换失败：\(error.localizedDescription)")
+        }
+    }
+
     func cancelDownload() {
         activeDownloadTask?.cancel()
         activeDownloadTask = nil
@@ -522,6 +815,14 @@ final class AppUpdateManager: ObservableObject {
         if case .downloading = downloadState {
             downloadState = .idle
         }
+    }
+
+    func cancelDownloadAndCleanStage() {
+        cancelDownload()
+        if case .readyToRestart(_, _, let stagingDirURL, _) = downloadState {
+            try? FileManager.default.removeItem(at: stagingDirURL)
+        }
+        downloadState = .idle
     }
 
     private func sanitizeDMGFileName(_ name: String, fallbackVersion: String) -> String {

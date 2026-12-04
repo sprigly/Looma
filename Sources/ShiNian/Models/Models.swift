@@ -15,8 +15,8 @@ struct AppReleaseNote: Identifiable, Equatable {
 
 enum AppVersionInfo {
     /// Fallback semantic version when running outside an `.app` bundle (e.g., `swift run` / `swift test`).
-    static let fallbackSemanticVersion = "2.0.1"
-    static let fallbackBuildNumber = "33"
+    static let fallbackSemanticVersion = "2.0.2"
+    static let fallbackBuildNumber = "34"
 
     /// Public GitHub repository for open-source Releases & update checks.
     static let githubOwner = "sprigly"
@@ -26,6 +26,17 @@ enum AppVersionInfo {
 
     /// Curated user-facing release timeline shown in Settings -> About.
     static let releaseHistory: [AppReleaseNote] = [
+        AppReleaseNote(
+            version: "v2.0.2",
+            date: "2026-12-05",
+            title: "更新弹窗支持原生 Markdown 富文本渲染与 Codex 式「下载后直接重启更新」",
+            tag: "体验升级",
+            highlights: [
+                "新版本更新弹窗接入原生 SwiftUI Markdown 渲染引擎，清晰排版标题、列表、加粗、行内代码与可点链接，彻底告别原始 `##`/`**` 纯文本",
+                "升级为应用内无感更新流程：点击「立即更新」后自动下载 DMG、后台静默挂载校验签名并暂存新版应用，就绪后点击「立即重启并更新」即可原子替换并自动重启（替换失败自动回滚，无写入权限时自动回退打开 DMG）",
+                "暂存就绪后若选择「稍后重启」，侧边栏版本号与「设置 → 关于」均会保留绿色「重启更新」快捷入口，随时一键完成升级"
+            ]
+        ),
         AppReleaseNote(
             version: "v2.0.1",
             date: "2026-12-05",

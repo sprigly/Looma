@@ -73,7 +73,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 5. **Zero-Cost Auto-Synced Project Documentation**
    - A fast, deterministic local engine keeps a clean Markdown overview document in sync with each project's status, tasks, substantive remarks, timelines, and health checks—consuming zero AI quota.
 6. **Extensible & Auditable**
-   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **79 automated Swift Testing regression tests**.
+   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **80 automated Swift Testing regression tests**.
 
 ---
 
@@ -96,7 +96,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. Run the full automated safety & regression test suite (79 Swift Testing cases)
+# 2. Run the full automated safety & regression test suite (80 Swift Testing cases)
 swift test
 
 # 3. Build the Release .app bundle (outputs build/拾光 · Looma.app)
@@ -154,7 +154,7 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 
 ### 4.8 GitHub Release Update Checker
 - Automatically checks GitHub Releases on launch (toggleable in **Settings → About**) or manually anytime from **Settings → About**, the sidebar version badge, or the macOS menu bar (*Looma → Check for Updates…*).
-- When a new version is found, review full release notes and choose **Update Now** (downloads the `.dmg` directly to `~/Downloads` with a live progress bar and opens it automatically), **Skip This Version** (silences alerts until an even newer version ships), or **Remind Later**.
+- When a new version is found, review Markdown-rendered release notes and choose **Update Now** (downloads and silently verifies/stages the new app bundle so clicking **Restart & Update** atomically replaces and relaunches Looma—falling back cleanly to opening the DMG if the install folder isn't writable), **Skip This Version**, or **Remind Later**.
 
 ---
 

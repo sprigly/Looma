@@ -2,8 +2,10 @@ import SwiftUI
 import AppKit
 
 /// Native macOS update prompt sheet presented when a newer GitHub Release is detected.
+/// Renders GitHub release notes with native Markdown typography and supports one-click download + restart-to-update.
 struct UpdateAvailableSheet: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var updateManager: AppUpdateManager
     let release: GitHubReleaseInfo
 
@@ -69,39 +71,46 @@ struct UpdateAvailableSheet: View {
 
             Rectangle().fill(DS.borderSubtle).frame(height: 1)
 
-            // Release Notes
+            // Rendered Markdown Release Notes
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !release.title.isEmpty && release.title != release.displayVersion && release.title != release.tagName {
+                    let notes = release.releaseNotes.isEmpty
+                        ? "此版本已在 GitHub Releases 发布，可点击下方按钮下载并重启完成更新。"
+                        : release.releaseNotes
+
+                    // Show release title only when notes don't already begin with a Markdown heading
+                    if !release.title.isEmpty
+                        && release.title != release.displayVersion
+                        && release.title != release.tagName
+                        && !notes.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#") {
                         Text(release.title)
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(DS.inkPrimary)
                     }
 
-                    let notes = release.releaseNotes.isEmpty
-                        ? "此版本已在 GitHub Releases 发布，可点击下方按钮下载安装包或前往 GitHub 查看详情。"
-                        : release.releaseNotes
-
-                    Text(notes)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(DS.inkSecondary)
-                        .lineSpacing(4)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    AIMarkdownView(
+                        markdown: notes,
+                        isStreaming: false,
+                        accent: DS.accent,
+                        isDarkSurface: colorScheme == .dark,
+                        alreadySanitized: true
+                    )
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(18)
+                .padding(20)
             }
-            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 240)
+            .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 320)
             .background(DS.surface.opacity(0.6))
 
-            // Live Download Progress / Completion Banner
+            // Live Download / Staging / Ready-to-Restart Banner
             switch updateManager.downloadState {
             case .idle:
                 EmptyView()
             case .downloading(let progress, let downloaded, let total):
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("正在下载安装包…")
+                        Text("正在下载 \(release.displayVersion)…")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(DS.inkPrimary)
                         Spacer()
@@ -118,12 +127,39 @@ struct UpdateAvailableSheet: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
                 .background(DS.accentSoft.opacity(0.35))
-            case .downloaded(let fileURL):
+            case .preparing(let stageMessage):
+                HStack(spacing: 9) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.85)
+                    Text(stageMessage)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.inkPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .background(DS.accentSoft.opacity(0.35))
+            case .readyToRestart(_, _, _, let version):
+                HStack(spacing: 9) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DS.sage)
+                    Text("新版本 \(version) 已下载并校验完成，点击「立即重启并更新」即可自动替换并重新打开。")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 11)
+                .background(DS.sageSoft.opacity(0.5))
+            case .downloadedDMG(let fileURL):
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(DS.sage)
-                    Text("安装包已保存至「下载」并自动打开，将 拾光 · Looma 拖入「应用程序」即可完成更新。")
+                    Text("当前安装目录无写入权限，已将安装包保存至「下载」并打开，拖入「应用程序」即可更新。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DS.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -184,45 +220,72 @@ struct UpdateAvailableSheet: View {
 
                 Spacer()
 
-                if case .downloading = updateManager.downloadState {
+                switch updateManager.downloadState {
+                case .downloading:
                     Button("取消下载") {
                         updateManager.cancelDownload()
                     }
                     .buttonStyle(PillActionButtonStyle())
-                } else {
+
+                case .preparing:
+                    Button("准备中…") {}
+                        .buttonStyle(PillActionButtonStyle())
+                        .disabled(true)
+
+                case .readyToRestart:
+                    Button("稍后重启") {
+                        updateManager.remindLater()
+                    }
+                    .buttonStyle(PillActionButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        updateManager.restartAndApplyUpdate(store: store)
+                    } label: {
+                        Label("立即重启并更新", systemImage: "arrow.clockwise.circle.fill")
+                    }
+                    .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.sage, border: .clear))
+                    .keyboardShortcut(.defaultAction)
+
+                case .downloadedDMG(let fileURL):
+                    Button("关闭") {
+                        updateManager.remindLater()
+                    }
+                    .buttonStyle(PillActionButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        NSWorkspace.shared.open(fileURL)
+                    } label: {
+                        Label("打开安装包", systemImage: "arrow.down.doc.fill")
+                    }
+                    .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.sage, border: .clear))
+                    .keyboardShortcut(.defaultAction)
+
+                case .idle, .failed:
                     Button("稍后提醒") {
                         updateManager.remindLater()
                     }
                     .buttonStyle(PillActionButtonStyle())
                     .keyboardShortcut(.cancelAction)
 
-                    if case .downloaded(let fileURL) = updateManager.downloadState {
-                        Button {
-                            NSWorkspace.shared.open(fileURL)
-                        } label: {
-                            Label("打开安装包", systemImage: "arrow.down.doc.fill")
-                        }
-                        .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.sage, border: .clear))
-                        .keyboardShortcut(.defaultAction)
-                    } else {
-                        Button {
-                            updateManager.startDownloadAndOpen(release)
-                        } label: {
-                            Label(
-                                release.dmgAsset != nil ? "立即更新" : "前往下载",
-                                systemImage: release.dmgAsset != nil ? "arrow.down.circle.fill" : "arrow.up.right.square"
-                            )
-                        }
-                        .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.accent, border: .clear))
-                        .keyboardShortcut(.defaultAction)
+                    Button {
+                        updateManager.startDownloadAndPrepareUpdate(release)
+                    } label: {
+                        Label(
+                            release.dmgAsset != nil ? "立即更新" : "前往下载",
+                            systemImage: release.dmgAsset != nil ? "arrow.down.circle.fill" : "arrow.up.right.square"
+                        )
                     }
+                    .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.accent, border: .clear))
+                    .keyboardShortcut(.defaultAction)
                 }
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 14)
             .background(DS.surface)
         }
-        .frame(width: 540)
+        .frame(width: 560)
         .background(DS.canvas)
     }
 }

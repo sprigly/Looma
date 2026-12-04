@@ -4929,4 +4929,102 @@ struct LoomaRegressionTests {
             }
         }
     }
+
+    @Test("v2.0.2: Update sheet Markdown rendering parse, bundle validation, writable target resolution & readyToRestart lifecycle")
+    func inPlaceSelfUpdateValidationAndMarkdownNotes() async throws {
+        // 1. Release notes Markdown parses cleanly into structured headings & bullets (not raw text)
+        let releaseNotes = """
+        ## 拾光 · Looma v2.0.2
+        ### 本次更新亮点
+        - **Markdown 富文本渲染**：支持标题、列表与 `代码`
+          - 自动适配深浅色模式
+        - 支持一键 **立即重启并更新**
+        """
+        let parsedBlocks = AIMarkdownParser.parse(releaseNotes, isStreaming: false)
+        #expect(parsedBlocks.contains { if case .heading(_, 2, _) = $0 { return true }; return false })
+        #expect(parsedBlocks.contains { if case .heading(_, 3, _) = $0 { return true }; return false })
+        #expect(parsedBlocks.contains { if case .bullet(_, 0, _) = $0 { return true }; return false })
+        #expect(parsedBlocks.contains { if case .bullet(_, 1, _) = $0 { return true }; return false })
+
+        try await withTempDir("looma-self-update-test") { dir in
+            let fm = FileManager.default
+
+            // 2. Bundle validation passes for valid Looma bundle and rejects wrong bundle ID / missing executable
+            let goodApp = dir.appendingPathComponent("拾光 · Looma.app", isDirectory: true)
+            let goodMacOS = goodApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
+            try fm.createDirectory(at: goodMacOS, withIntermediateDirectories: true)
+            let goodPlist: [String: Any] = [
+                "CFBundleIdentifier": "com.looma.macos",
+                "CFBundleExecutable": "Looma"
+            ]
+            let goodPlistData = try PropertyListSerialization.data(fromPropertyList: goodPlist, format: .xml, options: 0)
+            try goodPlistData.write(to: goodApp.appendingPathComponent("Contents/Info.plist"))
+            let execURL = goodMacOS.appendingPathComponent("Looma")
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: execURL)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+
+            try AppUpdateService.validateAppBundle(at: goodApp, verifyCodeSign: false)
+
+            // Reject mismatched bundle ID
+            let badApp = dir.appendingPathComponent("Fake.app", isDirectory: true)
+            try fm.createDirectory(at: badApp.appendingPathComponent("Contents/MacOS", isDirectory: true), withIntermediateDirectories: true)
+            let badPlist: [String: Any] = [
+                "CFBundleIdentifier": "com.evil.other",
+                "CFBundleExecutable": "Looma"
+            ]
+            try PropertyListSerialization.data(fromPropertyList: badPlist, format: .xml, options: 0)
+                .write(to: badApp.appendingPathComponent("Contents/Info.plist"))
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: badApp.appendingPathComponent("Contents/MacOS/Looma"))
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: badApp.appendingPathComponent("Contents/MacOS/Looma").path)
+
+            #expect(throws: AppUpdateError.self) {
+                try AppUpdateService.validateAppBundle(at: badApp, verifyCodeSign: false)
+            }
+
+            // 3. Target resolution prefers writable current `.app` and rejects `/Volumes/` mounted DMG paths
+            let resolved = AppUpdateService.resolveWritableInstallTarget(currentBundleURL: goodApp)
+            #expect(resolved?.standardizedFileURL == goodApp.standardizedFileURL)
+
+            let dmgMountedApp = URL(fileURLWithPath: "/Volumes/拾光 · Looma/拾光 · Looma.app")
+            let resolvedFromVolume = AppUpdateService.resolveWritableInstallTarget(currentBundleURL: dmgMountedApp)
+            #expect(resolvedFromVolume?.path != dmgMountedApp.path)
+
+            // 4. AppUpdateManager: remindLater keeps staged `.readyToRestart`, whereas skipRelease cleans stage folder
+            let stageDir = dir.appendingPathComponent(".looma-update-stage-demo", isDirectory: true)
+            let stagedApp = stageDir.appendingPathComponent("拾光 · Looma.app", isDirectory: true)
+            try fm.createDirectory(at: stagedApp, withIntermediateDirectories: true)
+
+            let release = GitHubReleaseInfo(
+                tagName: "v2.0.3",
+                normalizedVersion: "2.0.3",
+                title: "v2.0.3",
+                releaseNotes: releaseNotes,
+                publishedAt: Date(),
+                htmlURL: URL(string: "https://github.com/sprigly/Looma/releases/tag/v2.0.3")!,
+                isPrerelease: false,
+                dmgAsset: nil
+            )
+
+            let store = await MainActor.run { openStore(in: dir.appendingPathComponent("ws", isDirectory: true)) }
+            await MainActor.run {
+                let mgr = AppUpdateManager()
+                mgr.presentedRelease = release
+                mgr.downloadState = .readyToRestart(
+                    stagedAppURL: stagedApp,
+                    targetAppURL: goodApp,
+                    stagingDirURL: stageDir,
+                    displayVersion: "v2.0.3"
+                )
+                mgr.remindLater()
+                #expect(mgr.presentedRelease == nil)
+                #expect(mgr.isReadyToRestart == true)
+                #expect(fm.fileExists(atPath: stageDir.path))
+
+                mgr.skipRelease(release, store: store)
+                #expect(mgr.isReadyToRestart == false)
+                #expect(!fm.fileExists(atPath: stageDir.path))
+                #expect(store.settings.skippedUpdateVersion == "2.0.3")
+            }
+        }
+    }
 }

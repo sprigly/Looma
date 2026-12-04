@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "2.0.1")"
+APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "2.0.2")"
 APP_VERSION="${APP_VERSION#v}"
-APP_BUILD="${APP_BUILD:-33}"
+APP_BUILD="${APP_BUILD:-34}"
 
 echo "▶ Building 拾光 · Looma v${APP_VERSION} (native SwiftUI macOS app)..."
 swift build -c release
