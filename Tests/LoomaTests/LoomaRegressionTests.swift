@@ -4814,4 +4814,119 @@ struct LoomaRegressionTests {
             }
         }
     }
+
+    @Test("v2.0.1: Native provider web search param injection, citation parsing, SSRF guard, HTML/RSS parsers & default-on toggle")
+    func nativeWebSearchAndFallbackSafety() async throws {
+        // 1. Default setting is ON and backward-compatible JSON without the key defaults to ON
+        let defaults = AppSettings()
+        #expect(defaults.aiWebSearchEnabled == true)
+        let legacyDecoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(legacyDecoded.aiWebSearchEnabled == true)
+
+        // 2. Per-provider mode resolution & payload injection
+        #expect(AIWebSearchService.resolveMode(provider: .qwen, proto: .openAICompatible, baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", modelName: "qwen-max") == .qwenEnableSearch)
+        #expect(AIWebSearchService.resolveMode(provider: .zhipu, proto: .openAICompatible, baseURL: "https://open.bigmodel.cn/api/paas/v4", modelName: "glm-4-plus") == .zhipuWebSearchTool)
+        #expect(AIWebSearchService.resolveMode(provider: .openRouter, proto: .openAICompatible, baseURL: "https://openrouter.ai/api/v1", modelName: "anthropic/claude-sonnet-4") == .openRouterWebPlugin)
+        #expect(AIWebSearchService.resolveMode(provider: .openai, proto: .openAICompatible, baseURL: "https://api.openai.com/v1", modelName: "gpt-4o-search-preview") == .openAISearchOptions)
+        #expect(AIWebSearchService.resolveMode(provider: .anthropic, proto: .anthropicMessages, baseURL: "https://api.anthropic.com/v1", modelName: "claude-sonnet-4-20250514") == .anthropicNativeWebSearch)
+        #expect(AIWebSearchService.resolveMode(provider: .gemini, proto: .geminiNative, baseURL: "https://generativelanguage.googleapis.com/v1beta", modelName: "gemini-2.5-flash") == .geminiNativeGoogleSearch)
+        #expect(AIWebSearchService.resolveMode(provider: .deepseek, proto: .openAICompatible, baseURL: "https://api.deepseek.com/v1", modelName: "deepseek-chat") == .clientFallback)
+        #expect(AIWebSearchService.resolveMode(provider: .localOllama, proto: .openAICompatible, baseURL: "http://localhost:11434/v1", modelName: "qwen2.5") == .clientFallback)
+
+        var qwenBody: [String: Any] = ["model": "qwen-max"]
+        #expect(AIWebSearchService.applyOpenAINativeSearch(to: &qwenBody, mode: .qwenEnableSearch))
+        #expect(qwenBody["enable_search"] as? Bool == true)
+
+        var openAISearchBody: [String: Any] = ["model": "gpt-4o-search-preview", "temperature": 0.4]
+        #expect(AIWebSearchService.applyOpenAINativeSearch(to: &openAISearchBody, mode: .openAISearchOptions))
+        #expect(openAISearchBody["web_search_options"] != nil)
+        #expect(openAISearchBody["temperature"] == nil)
+
+        var deepseekBody: [String: Any] = ["model": "deepseek-chat"]
+        #expect(!AIWebSearchService.applyOpenAINativeSearch(to: &deepseekBody, mode: .clientFallback))
+        #expect(deepseekBody.keys.count == 1)
+
+        var claudeBody: [String: Any] = ["model": "claude-sonnet-4-20250514"]
+        #expect(AIWebSearchService.applyAnthropicNativeSearch(to: &claudeBody))
+        let claudeTools = claudeBody["tools"] as? [[String: Any]]
+        #expect(claudeTools?.first?["type"] as? String == "web_search_20250305")
+
+        var geminiBody: [String: Any] = [:]
+        #expect(AIWebSearchService.applyGeminiNativeSearch(to: &geminiBody))
+        let geminiTools = geminiBody["tools"] as? [[String: Any]]
+        #expect(geminiTools?.first?["google_search"] != nil)
+
+        // 3. Unsupported search parameter HTTP 400 fallback detector
+        #expect(AIWebSearchService.isLikelyUnsupportedSearchParamError(statusCode: 400, snippet: "Unknown field: enable_search"))
+        #expect(!AIWebSearchService.isLikelyUnsupportedSearchParamError(statusCode: 401, snippet: "Invalid API key"))
+
+        // 4. Citation extraction & deduplication
+        let geminiCandidate: [String: Any] = [
+            "groundingMetadata": [
+                "groundingChunks": [
+                    ["web": ["title": "Swift.org", "uri": "https://swift.org"]],
+                    ["web": ["title": "Duplicate", "uri": "https://swift.org"]],
+                    ["web": ["title": "Apple", "uri": "https://developer.apple.com"]]
+                ]
+            ]
+        ]
+        let sources = AIWebSearchService.extractGeminiGroundingSources(from: geminiCandidate)
+        let suffix = AIWebSearchService.formatAppendedSourcesMarkdown(sources, existingContent: "See https://swift.org")
+        #expect(!suffix.contains("https://swift.org"))
+        #expect(suffix.contains("[Apple](https://developer.apple.com)"))
+
+        // 5. Strict SSRF URL guard
+        #expect(AIWebSearchService.isPublicWebURL(URL(string: "https://github.com/sprigly/Looma")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://127.0.0.1:8080/admin")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://localhost/secret")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://192.168.1.10/router")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://10.0.0.5/internal")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://169.254.169.254/latest/meta-data")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "http://[::1]:3000/")!))
+        #expect(!AIWebSearchService.isPublicWebURL(URL(string: "file:///etc/passwd")!))
+
+        // 6. RSS & HTML parsers
+        let sampleRSS = """
+        <rss><channel>
+          <item><title>Looma &amp; macOS</title><link>https://github.com/sprigly/Looma</link><description>Local-first app</description></item>
+          <item><title>Local Evil</title><link>http://127.0.0.1/bad</link><description>Blocked</description></item>
+        </channel></rss>
+        """
+        let parsedRSS = AIWebSearchService.parseBingRSSItems(sampleRSS, limit: 5)
+        #expect(parsedRSS.count == 1)
+        #expect(parsedRSS.first?.title == "Looma & macOS")
+        #expect(parsedRSS.first?.url == "https://github.com/sprigly/Looma")
+
+        let readable = AIWebSearchService.extractReadableText(fromHTML: "<html><head><style>.x{}</style><script>alert(1)</script></head><body><h1>Hello</h1><p>World &amp; <b>Swift</b></p></body></html>")
+        #expect(readable.contains("Hello"))
+        #expect(readable.contains("World & Swift"))
+        #expect(!readable.contains("alert(1)"))
+
+        // 7. When aiWebSearchEnabled is OFF, AIEngine blocks web_search & omits search instructions from system prompt
+        try await withTempDir("looma-websearch-guard") { dir in
+            let store = await MainActor.run { openStore(in: dir) }
+            let engine = await MainActor.run { AIEngine() }
+            await MainActor.run {
+                store.settings.aiWebSearchEnabled = false
+                store.saveToDisk(immediate: true)
+            }
+            let promptOff = await MainActor.run { engine.buildSystemPrompt(store: store) }
+            #expect(!promptOff.contains("联网搜索已开启"))
+
+            let blockedRound = await engine.executeActionRound(
+                [["type": "web_search", "query": "swift 6"]],
+                messageId: UUID(),
+                sessionId: nil,
+                priorReceipts: [],
+                txId: nil,
+                store: store
+            )
+            #expect(blockedRound.receipts.contains(where: { $0.contains("联网搜索已关闭") }))
+
+            let reopened = await MainActor.run { openStore(in: dir) }
+            await MainActor.run {
+                #expect(reopened.settings.aiWebSearchEnabled == false)
+            }
+        }
+    }
 }

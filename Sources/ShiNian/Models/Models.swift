@@ -15,8 +15,8 @@ struct AppReleaseNote: Identifiable, Equatable {
 
 enum AppVersionInfo {
     /// Fallback semantic version when running outside an `.app` bundle (e.g., `swift run` / `swift test`).
-    static let fallbackSemanticVersion = "2.0.0"
-    static let fallbackBuildNumber = "32"
+    static let fallbackSemanticVersion = "2.0.1"
+    static let fallbackBuildNumber = "33"
 
     /// Public GitHub repository for open-source Releases & update checks.
     static let githubOwner = "sprigly"
@@ -26,6 +26,17 @@ enum AppVersionInfo {
 
     /// Curated user-facing release timeline shown in Settings -> About.
     static let releaseHistory: [AppReleaseNote] = [
+        AppReleaseNote(
+            version: "v2.0.1",
+            date: "2026-12-05",
+            title: "AI 默认开启原生联网搜索（适配主流模型接口 + 免密兜底）与浮窗工具栏统一收容按钮",
+            tag: "功能更新",
+            highlights: [
+                "AI 副驾默认开启联网搜索（可在「设置 → 云端 AI」或浮窗「+」菜单内随时关闭）：自动透传通义千问 `enable_search`、智谱 GLM `web_search`、Claude `web_search_20250305`、Gemini `google_search`、OpenRouter `web` 插件及 OpenAI 搜索模型参数，并自动附带参考来源链接",
+                "对不支持服务端原生搜索的接口（如 DeepSeek 标准对话、本地 Ollama 或自定义中转站）自动降级启用内置免密网页搜索与网页正文读取（含内网 SSRF 安全拦截），接口返回 400 不兼容参数时自动重试不中断",
+                "重构 AI 浮窗底部操作栏：将「文件 / 图片 / 截图 / @ 挂载 / / 指令 / 联网搜索」统一收容至单个紧凑的「+」功能按钮中，大幅释放横向空间，浮窗更清爽不拥挤"
+            ]
+        ),
         AppReleaseNote(
             version: "v2.0.0",
             date: "2026-12-04",
@@ -2061,6 +2072,8 @@ struct AppSettings: Codable, Equatable {
     var aiMaxTokens: Int = 8192
     var aiTimeoutSeconds: Int = 90
     var aiStreamEnabled: Bool = true
+    /// 默认自动开启联网搜索：优先透传模型接口原生联网参数，不支持原生联网的接口自动启用内置免密检索兜底。
+    var aiWebSearchEnabled: Bool = true
     var aiCustomHeaders: [CustomHTTPHeader] = []
     var aiSystemPromptExtra: String = ""
     var aiReadScope: AIReadScope = .fullLibraryIndex
@@ -2295,6 +2308,7 @@ struct AppSettings: Codable, Equatable {
         aiMaxTokens = (try? c.decode(Int.self, forKey: .aiMaxTokens)) ?? 4096
         aiTimeoutSeconds = (try? c.decode(Int.self, forKey: .aiTimeoutSeconds)) ?? 45
         aiStreamEnabled = (try? c.decode(Bool.self, forKey: .aiStreamEnabled)) ?? true
+        aiWebSearchEnabled = (try? c.decode(Bool.self, forKey: .aiWebSearchEnabled)) ?? true
         aiCustomHeaders = (try? c.decode([CustomHTTPHeader].self, forKey: .aiCustomHeaders)) ?? []
         aiSystemPromptExtra = (try? c.decode(String.self, forKey: .aiSystemPromptExtra)) ?? ""
         aiReadScope = (try? c.decode(AIReadScope.self, forKey: .aiReadScope)) ?? .fullLibraryIndex

@@ -2454,7 +2454,7 @@ final class AIEngine: ObservableObject {
               31. `{"type":"trigger_app_action","action":"screenshot_region|screenshot_ask_ai|screenshot_ocr|screenshot_pin|screenshot_translate|start_screen_record|stop_screen_record|open_quick_capture|open_quick_switcher|open_data_folder|open_media_folder|open_screen_recording_settings|open_accessibility_settings"}`
               32. `{"type":"trigger_backup"}`（立即生成备份快照） / `{"type":"clean_backup_blobs"}`（清理孤立去重附件块）
             - **全部应用设置与页面跳转（仅传需改字段）**：
-              33. `{"type":"update_settings","appearance":"light|dark|system","visible_modules":["todayFollowUps","activeProjects","recentIdeas","recentDocuments"],"dashboard_project_limit":4,"auto_project_docs_enabled":true,"sidebar_pinned_extras":["extensions","archived","trash"],"sidebar_group_projects_by_category":true,"sidebar_collapsed":false,"trash_retention_days":30,"enable_system_notifications":true,"morning_hour":9,"afternoon_hour":14,"kanban_columns":{"todo":"待做","inProgress":"进行中","done":"已完成"},"document_outline_mode":"float|pinned|off","document_reading_width":"compact|standard|wide","document_use_serif_font":false,"document_list_collapsed":false,"selection_bubble_enabled":true,"selection_bubble_coexistence_mode":"avoid|yield|direct","pin_multi_card_mode":"photoRoll|independent","pin_double_click_action":"foldMiniPill|closePin|none","pin_scroll_zoom_mode":"trackpadSafe|directScroll","dock_glass_material":"liquidGlass|ultraFrosted|crystalDark|solidMinimal","dock_glass_tint_opacity":0.34,"dock_specular_bevel":true,"dock_aurora_theme":"applePrism|oceanCyan|sunsetAmber|emeraldMint|monochromeSilver","dock_glow_behavior":"alwaysOn|focusAndStream|streamOnly|off","dock_ambient_halo":true,"dock_halo_intensity":0.78,"dock_cursor_glint":true,"dock_stream_beam_enabled":true,"dock_animation_style":"fluidBounce|silkySmooth|snappyPro|reduced","dock_size_preset":"compact|standard|wide","dock_corner_radius":28,"dock_bottom_margin":24,"dock_auto_collapse_on_blur":true,"dock_idle_shrink_mode":"hover|click|off","dock_idle_delay_seconds":3.5,"reset_dock_position":true,"reset_dock_effects":true,"ai_model_name":"模型ID","ai_thinking_effort":"off|low|medium|high","ai_image_default_strategy":"preferVision|autoByModel|alwaysOfflineOCR","ai_read_scope":"explicitMountOnly|currentProjectOnly|fullLibraryIndex","ai_temperature":0.4,"ai_max_tokens":4096,"ai_timeout_seconds":45,"ai_stream_enabled":true,"skip_high_risk_confirmation":false,"auto_context_compression":true,"context_budget_tokens":128000,"auto_compact_threshold_percent":90,"ai_system_prompt_extra":"..."}`（`context_budget_tokens` 支持 `8000`–`2000000`）
+              33. `{"type":"update_settings","appearance":"light|dark|system","visible_modules":["todayFollowUps","activeProjects","recentIdeas","recentDocuments"],"dashboard_project_limit":4,"auto_project_docs_enabled":true,"ai_web_search_enabled":true,"sidebar_pinned_extras":["extensions","archived","trash"],"sidebar_group_projects_by_category":true,"sidebar_collapsed":false,"trash_retention_days":30,"enable_system_notifications":true,"morning_hour":9,"afternoon_hour":14,"kanban_columns":{"todo":"待做","inProgress":"进行中","done":"已完成"},"document_outline_mode":"float|pinned|off","document_reading_width":"compact|standard|wide","document_use_serif_font":false,"document_list_collapsed":false,"selection_bubble_enabled":true,"selection_bubble_coexistence_mode":"avoid|yield|direct","pin_multi_card_mode":"photoRoll|independent","pin_double_click_action":"foldMiniPill|closePin|none","pin_scroll_zoom_mode":"trackpadSafe|directScroll","dock_glass_material":"liquidGlass|ultraFrosted|crystalDark|solidMinimal","dock_glass_tint_opacity":0.34,"dock_specular_bevel":true,"dock_aurora_theme":"applePrism|oceanCyan|sunsetAmber|emeraldMint|monochromeSilver","dock_glow_behavior":"alwaysOn|focusAndStream|streamOnly|off","dock_ambient_halo":true,"dock_halo_intensity":0.78,"dock_cursor_glint":true,"dock_stream_beam_enabled":true,"dock_animation_style":"fluidBounce|silkySmooth|snappyPro|reduced","dock_size_preset":"compact|standard|wide","dock_corner_radius":28,"dock_bottom_margin":24,"dock_auto_collapse_on_blur":true,"dock_idle_shrink_mode":"hover|click|off","dock_idle_delay_seconds":3.5,"reset_dock_position":true,"reset_dock_effects":true,"ai_model_name":"模型ID","ai_thinking_effort":"off|low|medium|high","ai_image_default_strategy":"preferVision|autoByModel|alwaysOfflineOCR","ai_read_scope":"explicitMountOnly|currentProjectOnly|fullLibraryIndex","ai_temperature":0.4,"ai_max_tokens":4096,"ai_timeout_seconds":45,"ai_stream_enabled":true,"skip_high_risk_confirmation":false,"auto_context_compression":true,"context_budget_tokens":128000,"auto_compact_threshold_percent":90,"ai_system_prompt_extra":"..."}`（`context_budget_tokens` 支持 `8000`–`2000000`）
               34. `{"type":"navigate_to","target":"dashboard|ideas|documents|extensions|archived|trash|settings|project","project_name":"项目名","doc_title":"文档名(documents页可选)","settings_tab":"general|dockEffects|shortcuts|board|backup|ai|about"}`
             """
         } else {
@@ -2486,13 +2486,36 @@ final class AIEngine: ObservableObject {
             \(compactedMemory)
             """
 
+        let webSearchSection: String
+        if store.settings.aiWebSearchEnabled {
+            let mode = AIWebSearchService.resolveMode(for: store.settings)
+            if mode.usesServerNativeSearch {
+                webSearchSection = """
+
+                【🌐 联网搜索已开启（\(mode.shortLabel)）】
+                当前接口已原生开启服务端联网搜索，遇到实时资讯、最新版本号、新闻或外部资料时可直接联网检索并附参考链接；如需抓取指定网页全文，也可在回复末尾附加 `looma-action`：`{"type":"fetch_webpage","url":"https://..."}`（或备用 `{"type":"web_search","query":"关键词","limit":5}`）。
+                """
+            } else {
+                webSearchSection = """
+
+                【🌐 联网搜索已开启（内置免密检索）】
+                当用户询问实时资讯、新闻、最新软件版本、天气或需要核查外部网页信息时，请在回复末尾附加 `looma-action` JSON 块：
+                - 搜索网页：`{"type":"web_search","query":"关键词","limit":5}`
+                - 读取网页正文：`{"type":"fetch_webpage","url":"https://..."}`
+                拿到真实检索结果后再作答并附上参考链接；普通闲聊或已知常识无需联网搜索。
+                """
+            }
+        } else {
+            webSearchSection = ""
+        }
+
         return """
         你是 macOS 本地应用「拾光 · Looma」内置的个人想法与项目跟进 AI 副驾。
         请用清晰、排版优雅的 **Markdown** 中文回复（合理使用加粗、无序/有序列表、引用、表格或代码块，结构清爽易读）。
         输出规范（务必严格遵守）：
         - 切勿在可见正文中输出 `<think>`、`</think>`、HTML 标签（如 `<br>`）或任何特殊控制标记。
         - 普通聊天、问答、分析或头脑风暴场景**绝对不要**输出 `looma-action` 或裸 JSON 块，也不要在正文中提及 `looma-action` 字样。
-        - 仅当用户明确要求你深度读取本地详情、修改/新增/整理/配置本地数据、管理钉图/扩展/MCP 或调用外部工具时，才在回复最末尾附加标准的 ```` ```looma-action ```` JSON 块；**严禁**输出任何 XML/DSML 函数调用标签（如 `<｜DSML｜...>`、`<invoke>`、`<tool_call>`）。
+        - 仅当用户明确要求你深度读取本地详情、修改/新增/整理/配置本地数据、联网检索网页、管理钉图/扩展/MCP 或调用外部工具时，才在回复最末尾附加标准的 ```` ```looma-action ```` JSON 块；**严禁**输出任何 XML/DSML 函数调用标签（如 `<｜DSML｜...>`、`<invoke>`、`<tool_call>`）。\(webSearchSection)
         - **严禁手写回执或空口宣称已执行**：绝对不要在正文中输出 `[本轮已执行本地操作：…]` 或 `[已执行本地动作：…]`（回执仅由客户端在真实执行后自动注入）；只有发出合法的 ```` ```looma-action ```` JSON 并收到 `[工具真实执行结果]` 后，才算真实生效。
         - **大批量操作自动分批**：单轮需要写入超过 8 项操作（或同时修改长文档与多张卡片）时，每轮只输出 ≤ 8 项，系统会自动返回执行回执供你无缝续发下一批，切勿单轮塞入过多导致 JSON 截断。
         今天是：\(todayStr)。
@@ -2679,6 +2702,7 @@ final class AIEngine: ObservableObject {
         apiKey: String,
         systemPrompt: String,
         history: [APIHistoryTurn],
+        allowNativeWebSearch: Bool = true,
         onSanitizedSnapshot: @escaping @Sendable (AIReplySanitizer.LiveSanitizedResult) -> Void
     ) async throws -> StreamResult {
         let baseStr = settings.effectiveAIBaseURL
@@ -2686,11 +2710,15 @@ final class AIEngine: ObservableObject {
         let wantStream = settings.aiStreamEnabled
         let supportsThinking = AppSettings.modelSupportsThinking(settings.aiModelName)
         let effort = settings.aiThinkingEffort
+        let webSearchMode = (settings.aiWebSearchEnabled && allowNativeWebSearch)
+            ? AIWebSearchService.resolveMode(for: settings)
+            : .clientFallback
         let session = makeStreamingSession(timeoutSeconds: settings.aiTimeoutSeconds)
         defer { session.finishTasksAndInvalidate() }
 
         var accumulatedContent = ""
         var accumulatedReasoning = ""
+        var collectedSources: [(title: String, url: String)] = []
         var finishReason: String? = nil
         var didEndCleanly = false
         var lastFlushedContentLen = -1
@@ -2754,13 +2782,33 @@ final class AIEngine: ObservableObject {
             if supportsThinking && effort != .off && !lowerModel.contains("deepseek") {
                 body["reasoning_effort"] = effort.rawValue
             }
+            let injectedNativeSearch = AIWebSearchService.applyOpenAINativeSearch(to: &body, mode: webSearchMode)
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             if !wantStream {
                 let (data, resp) = try await session.data(for: req)
+                if injectedNativeSearch,
+                   let http = resp as? HTTPURLResponse,
+                   !(200...299).contains(http.statusCode),
+                   AIWebSearchService.isLikelyUnsupportedSearchParamError(
+                       statusCode: http.statusCode,
+                       snippet: String(data: data.prefix(500), encoding: .utf8) ?? ""
+                   ) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 try validateHTTP(resp, data: data)
                 let (text, reasoning, fr) = try parseOpenAINonStreamJSON(data)
-                accumulatedContent = text
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    collectedSources.append(contentsOf: AIWebSearchService.extractOpenAICitationSources(from: json))
+                }
+                accumulatedContent = text + AIWebSearchService.formatAppendedSourcesMarkdown(collectedSources, existingContent: text)
                 accumulatedReasoning = reasoning ?? ""
                 flushIfNeeded(force: true)
                 return StreamResult(content: accumulatedContent, reasoning: accumulatedReasoning, finishReason: fr, didEndCleanly: true)
@@ -2774,6 +2822,16 @@ final class AIEngine: ObservableObject {
                     if errBuf.count > 500 { break }
                 }
                 let snippet = String(data: errBuf, encoding: .utf8) ?? ""
+                if injectedNativeSearch && AIWebSearchService.isLikelyUnsupportedSearchParamError(statusCode: http.statusCode, snippet: snippet) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 throw NSError(domain: "LoomaAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) \(snippet)"])
             }
 
@@ -2811,6 +2869,7 @@ final class AIEngine: ObservableObject {
                 if let errMsg = extractJSONErrorMessage(json) {
                     throw NSError(domain: "LoomaAI", code: -2, userInfo: [NSLocalizedDescriptionKey: errMsg])
                 }
+                collectedSources.append(contentsOf: AIWebSearchService.extractOpenAICitationSources(from: json))
 
                 guard let choices = json["choices"] as? [[String: Any]],
                       let first = choices.first else { continue }
@@ -2857,6 +2916,12 @@ final class AIEngine: ObservableObject {
                 }
             }
 
+            let openAISourcesSuffix = AIWebSearchService.formatAppendedSourcesMarkdown(collectedSources, existingContent: accumulatedContent)
+            if !openAISourcesSuffix.isEmpty {
+                accumulatedContent += openAISourcesSuffix
+                flushIfNeeded(force: true)
+            }
+
             return StreamResult(
                 content: accumulatedContent,
                 reasoning: accumulatedReasoning,
@@ -2893,10 +2958,29 @@ final class AIEngine: ObservableObject {
             } else {
                 body["temperature"] = settings.aiTemperature
             }
+            let injectedNativeSearch = (webSearchMode == .anthropicNativeWebSearch)
+                ? AIWebSearchService.applyAnthropicNativeSearch(to: &body)
+                : false
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             if !wantStream {
                 let (data, resp) = try await session.data(for: req)
+                if injectedNativeSearch,
+                   let http = resp as? HTTPURLResponse,
+                   !(200...299).contains(http.statusCode),
+                   AIWebSearchService.isLikelyUnsupportedSearchParamError(
+                       statusCode: http.statusCode,
+                       snippet: String(data: data.prefix(500), encoding: .utf8) ?? ""
+                   ) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 try validateHTTP(resp, data: data)
                 let (text, reasoning, fr) = try parseAnthropicNonStreamJSON(data)
                 accumulatedContent = text
@@ -2913,6 +2997,16 @@ final class AIEngine: ObservableObject {
                     if errBuf.count > 500 { break }
                 }
                 let snippet = String(data: errBuf, encoding: .utf8) ?? ""
+                if injectedNativeSearch && AIWebSearchService.isLikelyUnsupportedSearchParamError(statusCode: http.statusCode, snippet: snippet) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 throw NSError(domain: "LoomaAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) \(snippet)"])
             }
 
@@ -2961,6 +3055,12 @@ final class AIEngine: ObservableObject {
                 flushIfNeeded(force: true)
             }
 
+            let geminiSourcesSuffix = AIWebSearchService.formatAppendedSourcesMarkdown(collectedSources, existingContent: accumulatedContent)
+            if !geminiSourcesSuffix.isEmpty {
+                accumulatedContent += geminiSourcesSuffix
+                flushIfNeeded(force: true)
+            }
+
             return StreamResult(
                 content: accumulatedContent,
                 reasoning: accumulatedReasoning,
@@ -2998,18 +3098,42 @@ final class AIEngine: ObservableObject {
             if supportsThinking {
                 genConfig["thinkingConfig"] = ["thinkingBudget": effort.geminiThinkingBudget]
             }
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
                 "contents": contents,
                 "generationConfig": genConfig
             ]
+            let injectedNativeSearch = (webSearchMode == .geminiNativeGoogleSearch)
+                ? AIWebSearchService.applyGeminiNativeSearch(to: &body)
+                : false
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             if !wantStream {
                 let (data, resp) = try await session.data(for: req)
+                if injectedNativeSearch,
+                   let http = resp as? HTTPURLResponse,
+                   !(200...299).contains(http.statusCode),
+                   AIWebSearchService.isLikelyUnsupportedSearchParamError(
+                       statusCode: http.statusCode,
+                       snippet: String(data: data.prefix(500), encoding: .utf8) ?? ""
+                   ) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 try validateHTTP(resp, data: data)
                 let (text, reasoning, fr) = try parseGeminiNonStreamJSON(data)
-                accumulatedContent = text
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let candidates = json["candidates"] as? [[String: Any]],
+                   let first = candidates.first {
+                    collectedSources.append(contentsOf: AIWebSearchService.extractGeminiGroundingSources(from: first))
+                }
+                accumulatedContent = text + AIWebSearchService.formatAppendedSourcesMarkdown(collectedSources, existingContent: text)
                 accumulatedReasoning = reasoning
                 flushIfNeeded(force: true)
                 return StreamResult(content: accumulatedContent, reasoning: accumulatedReasoning, finishReason: fr, didEndCleanly: true)
@@ -3023,6 +3147,16 @@ final class AIEngine: ObservableObject {
                     if errBuf.count > 500 { break }
                 }
                 let snippet = String(data: errBuf, encoding: .utf8) ?? ""
+                if injectedNativeSearch && AIWebSearchService.isLikelyUnsupportedSearchParamError(statusCode: http.statusCode, snippet: snippet) {
+                    return try await streamLLMAPI(
+                        settings: settings,
+                        apiKey: apiKey,
+                        systemPrompt: systemPrompt,
+                        history: history,
+                        allowNativeWebSearch: false,
+                        onSanitizedSnapshot: onSanitizedSnapshot
+                    )
+                }
                 throw NSError(domain: "LoomaAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) \(snippet)"])
             }
 
@@ -3044,6 +3178,7 @@ final class AIEngine: ObservableObject {
                 }
                 guard let candidates = json["candidates"] as? [[String: Any]],
                       let first = candidates.first else { continue }
+                collectedSources.append(contentsOf: AIWebSearchService.extractGeminiGroundingSources(from: first))
                 if let fr = first["finishReason"] as? String, !fr.isEmpty {
                     finishReason = fr
                     didEndCleanly = true
@@ -3071,6 +3206,12 @@ final class AIEngine: ObservableObject {
                 accumulatedReasoning = reasoning
                 finishReason = fr
                 didEndCleanly = true
+                flushIfNeeded(force: true)
+            }
+
+            let geminiSourcesSuffix = AIWebSearchService.formatAppendedSourcesMarkdown(collectedSources, existingContent: accumulatedContent)
+            if !geminiSourcesSuffix.isEmpty {
+                accumulatedContent += geminiSourcesSuffix
                 flushIfNeeded(force: true)
             }
 
@@ -3185,7 +3326,7 @@ final class AIEngine: ObservableObject {
 
     // MARK: - Full-Control Multi-Action Execution Engine
 
-    private static let asyncActionTypes: Set<String> = ["query_app_data", "call_mcp_tool", "run_extension", "sync_mcp_server", "manage_backup", "trigger_backup"]
+    private static let asyncActionTypes: Set<String> = ["query_app_data", "web_search", "fetch_webpage", "call_mcp_tool", "run_extension", "sync_mcp_server", "manage_backup", "trigger_backup"]
 
     struct ActionRound {
         var receipts: [String]
@@ -3294,6 +3435,58 @@ final class AIEngine: ObservableObject {
                 }
                 receipts.append("深读 · \(query)\(keyword.isEmpty ? "" : "(\(keyword.prefix(12)))")")
                 feedbacks.append(dataText)
+                needsFollowUp = true
+            } else if type == "web_search" {
+                guard store.settings.aiWebSearchEnabled else {
+                    receipts.append("联网搜索已关闭")
+                    feedbacks.append("【联网搜索】当前已在设置中关闭联网搜索；请告知用户可在「设置 → 云端 AI」或浮窗「+」菜单中开启。")
+                    needsFollowUp = true
+                    continue
+                }
+                let query = ((obj["query"] as? String) ?? (obj["keyword"] as? String) ?? (obj["q"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let limit = (obj["limit"] as? Int) ?? 5
+                guard !query.isEmpty else { continue }
+                await MainActor.run {
+                    self.phase = .thinking(step: "正在联网搜索 · \(query.prefix(18))…")
+                }
+                do {
+                    let items = try await AIWebSearchService.searchWeb(query: query, limit: limit)
+                    if items.isEmpty {
+                        receipts.append("联网搜索无结果 · \(query.prefix(14))")
+                        feedbacks.append("【联网搜索「\(query)」】未检索到有效公开网页结果，可换更精准的关键词重试。")
+                    } else {
+                        let formatted = items.enumerated().map { idx, item in
+                            "\(idx + 1). **\(item.title)**\n   链接：\(item.url)\n   摘要：\(item.snippet)"
+                        }.joined(separator: "\n")
+                        receipts.append("联网搜索 · \(query.prefix(14))（\(items.count) 条）")
+                        feedbacks.append("【联网搜索结果「\(query)」】\n\(formatted)")
+                    }
+                } catch {
+                    receipts.append("联网搜索失败 · \(query.prefix(12))")
+                    feedbacks.append("【联网搜索「\(query)」失败】\(error.localizedDescription)")
+                }
+                needsFollowUp = true
+            } else if type == "fetch_webpage" {
+                guard store.settings.aiWebSearchEnabled else {
+                    receipts.append("联网搜索已关闭")
+                    feedbacks.append("【读取网页】当前已在设置中关闭联网搜索；请告知用户可在「设置 → 云端 AI」或浮窗「+」菜单中开启。")
+                    needsFollowUp = true
+                    continue
+                }
+                let urlStr = ((obj["url"] as? String) ?? (obj["link"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !urlStr.isEmpty else { continue }
+                let hostLabel = URL(string: urlStr)?.host ?? String(urlStr.prefix(20))
+                await MainActor.run {
+                    self.phase = .thinking(step: "正在读取网页 · \(hostLabel)…")
+                }
+                do {
+                    let page = try await AIWebSearchService.fetchWebpage(urlString: urlStr)
+                    receipts.append("读取网页 · \(hostLabel)")
+                    feedbacks.append("【网页正文：\(page.title)】\n链接：\(page.url)\n\n\(page.text)")
+                } catch {
+                    receipts.append("读取网页失败 · \(hostLabel)")
+                    feedbacks.append("【读取网页失败（\(urlStr)）】\(error.localizedDescription)")
+                }
                 needsFollowUp = true
             } else if type == "sync_mcp_server" {
                 guard store.settings.aiFullAccessEnabled else {
@@ -4639,6 +4832,10 @@ final class AIEngine: ObservableObject {
                 }
                 changes.append("自动维护项目文档=\(autoProjDocs ? "开" : "关")")
             }
+            if let webSearch = obj["ai_web_search_enabled"] as? Bool {
+                store.settings.aiWebSearchEnabled = webSearch
+                changes.append("联网搜索=\(webSearch ? "开" : "关")")
+            }
             if let extraRaws = obj["sidebar_pinned_extras"] as? [String] {
                 let parsed = extraRaws.compactMap(SidebarExtraItem.init(rawValue:))
                 store.settings.sidebarPinnedExtras = parsed
@@ -5770,7 +5967,8 @@ enum AIReplySanitizer {
         "run_extension", "toggle_extension",
         "call_mcp_tool", "toggle_mcp_server", "sync_mcp_server", "add_mcp_server", "delete_mcp_server",
         "manage_ai_session", "compact_context", "manage_pins", "trigger_app_action",
-        "update_settings", "manage_kanban_columns", "import_markdown", "export_markdown", "manage_backup", "trigger_backup", "clean_backup_blobs", "navigate_to"
+        "update_settings", "manage_kanban_columns", "import_markdown", "export_markdown", "manage_backup", "trigger_backup", "clean_backup_blobs", "navigate_to",
+        "web_search", "fetch_webpage"
     ]
 
     private static let reasoningTagPairs: [(open: String, close: String)] = [

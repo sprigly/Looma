@@ -73,7 +73,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 5. **Zero-Cost Auto-Synced Project Documentation**
    - A fast, deterministic local engine keeps a clean Markdown overview document in sync with each project's status, tasks, substantive remarks, timelines, and health checks—consuming zero AI quota.
 6. **Extensible & Auditable**
-   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **78 automated Swift Testing regression tests**.
+   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **79 automated Swift Testing regression tests**.
 
 ---
 
@@ -96,7 +96,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. Run the full automated safety & regression test suite (78 Swift Testing cases)
+# 2. Run the full automated safety & regression test suite (79 Swift Testing cases)
 swift test
 
 # 3. Build the Release .app bundle (outputs build/拾光 · Looma.app)
@@ -137,7 +137,7 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 
 ### 4.5 Cross-App Liquid Glass AI Copilot & MCP
 - Summon globally with `⌥ ⇧ A` without activating the main window; drag anywhere across displays, auto-collapse on outside click, or shrink into a compact idle pill.
-- Attach projects and docs via `@`, drop PDFs or text files, and analyze screenshots (native multimodal upload for vision models, automatic offline Apple Vision OCR fallback for text-only models).
+- Attach projects and docs via `@`, drop PDFs or text files, and analyze screenshots (native multimodal upload for vision models, automatic offline Apple Vision OCR fallback for text-only models); **web search is enabled by default** (passing native provider search parameters first with a zero-key built-in fallback, toggleable in *Settings → Cloud AI* or inside the dock's compact `+` menu).
 - Slash commands: `/model` (`⌘ M`), `/sessions` (`⌘ J`, with 24-hour auto-protected temporary drafts), `/compact`, `/followup`, `/idea`, `/save`.
 - Standard Safe Mode by default, plus an opt-in **Full Local Access Mode** and external **MCP** (`stdio` / `Streamable HTTP`) tool integration.
 

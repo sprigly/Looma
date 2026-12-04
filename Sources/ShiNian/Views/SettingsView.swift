@@ -3142,6 +3142,57 @@ struct SettingsView: View {
                 }
             }
             .padding(.top, 4)
+
+            // Default Web Search (Native Provider Search + Zero-Key Fallback)
+            let activeSearchMode = AIWebSearchService.resolveMode(for: store.settings)
+            HStack(alignment: .center, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(store.settings.aiWebSearchEnabled ? DS.aiSoft : DS.surfaceMuted)
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "globe")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(store.settings.aiWebSearchEnabled ? DS.aiIris : DS.inkTertiary)
+                }
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text("自动启用联网搜索")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(DS.inkPrimary)
+                        if store.settings.aiWebSearchEnabled {
+                            Text(activeSearchMode.shortLabel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(DS.aiIris)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(DS.aiSoft))
+                        }
+                    }
+                    Text("优先透传模型接口原生联网参数，不支持原生参数的接口自动启用免密网页检索；关闭后绝不发起网页请求。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DS.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle("自动启用联网搜索", isOn: Binding(
+                    get: { store.settings.aiWebSearchEnabled },
+                    set: { enabled in
+                        store.settings.aiWebSearchEnabled = enabled
+                        store.saveToDisk()
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(DS.aiIris)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.surfaceMuted.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.borderSubtle, lineWidth: 0.9).allowsHitTesting(false))
+            .padding(.top, 4)
         }
     }
 

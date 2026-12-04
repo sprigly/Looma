@@ -970,7 +970,7 @@ struct GlobalBottomAIDockView: View {
                     text: $ai.inputText,
                     measuredHeight: $composerHeight,
                     isFocused: $isComposerFocused,
-                    placeholder: "继续追问、拖入文件/截图，或点击下方 @ 挂载项目与文档…",
+                    placeholder: "继续追问、拖入文件/截图，或点击左下角 + 使用工具与上下文…",
                     placeholderColor: placeholderNSColor,
                     textColor: textNSColor,
                     focusTick: ai.inputFocusTick,
@@ -1080,128 +1080,160 @@ struct GlobalBottomAIDockView: View {
                         .frame(width: 1, height: 13)
                         .padding(.horizontal, 2)
 
-                    // Tool 1: Upload Files (PDF / MD / TXT / CSV / Code -> ai_sessions/attachments/)
-                    Button {
-                        AIFileAttachmentService.pickFilesForAI { urls in
-                            Task { @MainActor in
-                                withAnimation(microSpring) {
-                                    for u in urls {
-                                        _ = ai.attachFileFromURL(u, store: store)
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "paperclip")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text("文件")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                    }
-                    .buttonStyle(ComposerToolbarHoverButtonStyle(
-                        isDarkGlass: isDarkGlass,
-                        isActive: !ai.mountedFiles.isEmpty,
-                        accent: theme.primaryAccent,
-                        horizontalPadding: 7
-                    ))
-                    .help("上传 PDF / Markdown / 表格 / 代码等本地文件（统一归档在 AI 专属目录 ai_sessions/attachments/）")
+                    // Unified Compact Tools & Capabilities Container Menu (`+`):
+                    // Consolidates Files, Images, Screenshots, @ Mentions, / Slash Commands, and Web Search toggle
+                    // so the floating toolbar stays airy and uncluttered at every width.
+                    let mountedCount = ai.mountedFiles.count
+                        + ai.mountedImages.count
+                        + ai.mountedProjectIds.count
+                        + ai.mountedDocumentIds.count
+                        + ai.mountedExtensionIds.count
+                        + ai.mountedMCPServerIds.count
+                    let hasActiveTools = mountedCount > 0 || ai.cavity == .mention || ai.cavity == .slash
 
-                    // Tool 2: Image Upload & Screen Capture Menu
                     Menu {
-                        Button {
-                            AIFileAttachmentService.pickImagesForAI { urls in
-                                Task { @MainActor in
-                                    withAnimation(microSpring) {
-                                        for u in urls {
-                                            _ = ai.attachImageFromFileURL(u, store: store)
+                        Section("附件与采集") {
+                            Button {
+                                AIFileAttachmentService.pickFilesForAI { urls in
+                                    Task { @MainActor in
+                                        withAnimation(microSpring) {
+                                            for u in urls {
+                                                _ = ai.attachFileFromURL(u, store: store)
+                                            }
                                         }
                                     }
                                 }
+                            } label: {
+                                Label("上传文件（PDF / 文档 / 代码）…", systemImage: "paperclip")
                             }
-                        } label: {
-                            Label("选择本地图片上传", systemImage: "photo.on.rectangle")
-                        }
-                        Button {
-                            if !ai.attachImageFromClipboardIfPresent(store: store) {
-                                ai.showDockNotice("剪贴板中当前暂无图片或文件", canUndo: false)
+
+                            Button {
+                                AIFileAttachmentService.pickImagesForAI { urls in
+                                    Task { @MainActor in
+                                        withAnimation(microSpring) {
+                                            for u in urls {
+                                                _ = ai.attachImageFromFileURL(u, store: store)
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("上传本地图片…", systemImage: "photo.on.rectangle")
                             }
-                        } label: {
-                            Label("粘贴剪贴板图片或文件 (⌘V)", systemImage: "doc.on.clipboard")
+
+                            Button {
+                                if !ai.attachImageFromClipboardIfPresent(store: store) {
+                                    ai.showDockNotice("剪贴板中当前暂无图片或文件", canUndo: false)
+                                }
+                            } label: {
+                                Label("粘贴剪贴板图片或文件 (⌘V)", systemImage: "doc.on.clipboard")
+                            }
+
+                            Menu {
+                                Button {
+                                    ExtensionManager.shared.triggerScreenCaptureMode(.askAI, in: store)
+                                } label: {
+                                    Label("框选截图发进聊天框", systemImage: "viewfinder")
+                                }
+                                Button {
+                                    ExtensionManager.shared.triggerScreenCaptureMode(.translateInAI, in: store)
+                                } label: {
+                                    Label("框选截图直接翻译", systemImage: "translate")
+                                }
+                                Button {
+                                    ExtensionManager.shared.triggerScreenCaptureMode(.ocrToAIInput, in: store)
+                                } label: {
+                                    Label("框选离线提字填入输入框", systemImage: "text.viewfinder")
+                                }
+                            } label: {
+                                Label("框选屏幕截图", systemImage: "viewfinder")
+                            }
                         }
+
                         Divider()
-                        Button {
-                            ExtensionManager.shared.triggerScreenCaptureMode(.askAI, in: store)
-                        } label: {
-                            Label("框选截图发进聊天框（默认多模态）", systemImage: "viewfinder")
+
+                        Section("上下文与指令") {
+                            Button {
+                                withAnimation(morphSpring) {
+                                    ai.setCavity(ai.cavity == .mention ? .chat : .mention)
+                                }
+                            } label: {
+                                Label(
+                                    mountedCount > 0 ? "挂载项目 / 文档 / MCP (@ · 已挂 \(mountedCount))" : "挂载项目 / 文档 / MCP (@)",
+                                    systemImage: "at"
+                                )
+                            }
+
+                            Button {
+                                withAnimation(morphSpring) {
+                                    ai.setCavity(ai.cavity == .slash ? .chat : .slash)
+                                }
+                            } label: {
+                                Label("快捷指令 (/compact /followup 等)", systemImage: "command")
+                            }
                         }
-                        Button {
-                            ExtensionManager.shared.triggerScreenCaptureMode(.translateInAI, in: store)
-                        } label: {
-                            Label("框选截图直接在聊天框翻译", systemImage: "translate")
-                        }
-                        Button {
-                            ExtensionManager.shared.triggerScreenCaptureMode(.ocrToAIInput, in: store)
-                        } label: {
-                            Label("框选离线提字并填入输入框", systemImage: "text.viewfinder")
+
+                        Divider()
+
+                        Section("联网能力") {
+                            Button {
+                                store.settings.aiWebSearchEnabled.toggle()
+                                store.saveToDisk()
+                            } label: {
+                                Label(
+                                    store.settings.aiWebSearchEnabled
+                                        ? "✓ 联网搜索：已开启（点击关闭）"
+                                        : "联网搜索：已关闭（点击开启）",
+                                    systemImage: "globe"
+                                )
+                            }
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "photo")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text("图片")
-                                .font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .bold))
+                            if mountedCount > 0 {
+                                Text("\(mountedCount)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            } else if store.settings.aiWebSearchEnabled {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .opacity(0.75)
+                            }
                         }
-                        .foregroundStyle(!ai.mountedImages.isEmpty ? theme.primaryAccent : (isDarkGlass ? Color(hex: 0x94A3B8) : DS.inkSecondary))
-                        .padding(.horizontal, 7)
+                        .foregroundStyle(
+                            hasActiveTools
+                                ? theme.primaryAccent
+                                : (isDarkGlass ? Color(hex: 0xCBD5E1) : DS.inkSecondary)
+                        )
+                        .padding(.horizontal, mountedCount > 0 || store.settings.aiWebSearchEnabled ? 8 : 7)
                         .frame(height: 27)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(!ai.mountedImages.isEmpty ? theme.primaryAccent.opacity(isDarkGlass ? 0.22 : 0.13) : Color.clear)
+                            Capsule()
+                                .fill(
+                                    hasActiveTools
+                                        ? theme.primaryAccent.opacity(isDarkGlass ? 0.22 : 0.13)
+                                        : (isDarkGlass ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                                )
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    hasActiveTools
+                                        ? theme.primaryAccent.opacity(0.36)
+                                        : Color.white.opacity(isDarkGlass ? 0.12 : 0.45),
+                                    lineWidth: 0.85
+                                )
+                                .allowsHitTesting(false)
+                        )
+                        .contentShape(Capsule())
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .pointingHand()
-                    .help("上传本地图片 / 剪贴板粘贴 / 框选截图问 AI / 截图翻译 / 提字")
-
-                    // Tool 3: @ Context Mount Cavity Trigger
-                    Button {
-                        withAnimation(morphSpring) {
-                            ai.setCavity(ai.cavity == .mention ? .chat : .mention)
-                        }
-                    } label: {
-                        Text("@")
-                            .font(.system(size: 13, weight: .bold))
-                            .frame(width: 18)
-                    }
-                    .buttonStyle(ComposerToolbarHoverButtonStyle(
-                        isDarkGlass: isDarkGlass,
-                        isActive: ai.cavity == .mention || !ai.mountedProjectIds.isEmpty || !ai.mountedDocumentIds.isEmpty || !ai.mountedExtensionIds.isEmpty || !ai.mountedMCPServerIds.isEmpty,
-                        accent: theme.primaryAccent,
-                        horizontalPadding: 5
-                    ))
-                    .help("挂载项目、文档、本地扩展或 MCP 工具上下文")
-
-                    // Tool 4: / Slash Commands Cavity Trigger
-                    Button {
-                        withAnimation(morphSpring) {
-                            ai.setCavity(ai.cavity == .slash ? .chat : .slash)
-                        }
-                    } label: {
-                        Text("/")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .frame(width: 16)
-                    }
-                    .buttonStyle(ComposerToolbarHoverButtonStyle(
-                        isDarkGlass: isDarkGlass,
-                        isActive: ai.cavity == .slash,
-                        accent: theme.primaryAccent,
-                        horizontalPadding: 5
-                    ))
-                    .help("快捷指令（/compact、/context、/weekly、/followup 等）")
+                    .accessibilityLabel("工具与附件")
+                    .help("工具与附件（文件 / 图片 / 截图 / @ 挂载 / / 指令 · 联网搜索\(store.settings.aiWebSearchEnabled ? "已开启" : "已关闭")）")
 
                     Spacer(minLength: 4)
 
