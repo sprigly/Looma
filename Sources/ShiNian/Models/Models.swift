@@ -15,8 +15,8 @@ struct AppReleaseNote: Identifiable, Equatable {
 
 enum AppVersionInfo {
     /// Fallback semantic version when running outside an `.app` bundle (e.g., `swift run` / `swift test`).
-    static let fallbackSemanticVersion = "2.0.3"
-    static let fallbackBuildNumber = "35"
+    static let fallbackSemanticVersion = "2.0.4"
+    static let fallbackBuildNumber = "36"
 
     /// Public GitHub repository for open-source Releases & update checks.
     static let githubOwner = "sprigly"
@@ -26,6 +26,17 @@ enum AppVersionInfo {
 
     /// Curated user-facing release timeline shown in Settings -> About.
     static let releaseHistory: [AppReleaseNote] = [
+        AppReleaseNote(
+            version: "v2.0.4",
+            date: "2026-12-05",
+            title: "修复更新弹窗内「立即重启并更新」失效问题，新增 3 套可选原生启动开屏动画",
+            tag: "体验升级",
+            highlights: [
+                "修复更新弹窗（模态 Sheet）内点击「立即重启并更新」被 AppKit 拦截导致无响应的问题：点击后先主动脱离模态 Sheet 再执行原子替换与重启，弹窗内外一键更新均稳定生效",
+                "新增 3 套原生启动开屏动画（星芒揭幕 / 极光掠影 / 纸境展开，默认「星芒揭幕」），主界面在底层并行加载零卡顿，任意点击可跳过",
+                "在「设置 → 通用与仪表盘」提供开屏风格切换、关闭选项与实时「预览效果」按钮"
+            ]
+        ),
         AppReleaseNote(
             version: "v2.0.3",
             date: "2026-12-05",
@@ -1048,6 +1059,42 @@ struct UndoToastState: Identifiable, Equatable {
 }
 
 // MARK: - Settings
+
+enum LaunchSplashStyle: String, Codable, CaseIterable, Identifiable {
+    case starlightReveal = "starlightReveal"
+    case auroraSweep = "auroraSweep"
+    case paperCurtain = "paperCurtain"
+    case off = "off"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .starlightReveal: return "星芒揭幕"
+        case .auroraSweep: return "极光掠影"
+        case .paperCurtain: return "纸境展开"
+        case .off: return "关闭"
+        }
+    }
+
+    var shortDesc: String {
+        switch self {
+        case .starlightReveal: return "默认 · 约 1.0s 星芒弹性浮现"
+        case .auroraSweep: return "极速 · 约 0.8s 图标流光掠过"
+        case .paperCurtain: return "温润 · 约 1.3s 暖光轻缓揭幕"
+        case .off: return "零等待直接进入主界面"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .starlightReveal: return "sparkles"
+        case .auroraSweep: return "wand.and.rays"
+        case .paperCurtain: return "sun.horizon"
+        case .off: return "bolt.slash"
+        }
+    }
+}
 
 enum DashboardModule: String, Codable, CaseIterable, Identifiable {
     case todayFollowUps
@@ -2121,6 +2168,8 @@ struct AppSettings: Codable, Equatable {
     var dockCornerRadius: Double = 28
     var dockBottomMargin: Double = 24
     var dockAutoCollapseOnBlur: Bool = true
+    /// 启动进入主界面前的开屏动画风格（默认「星芒揭幕」，可在「设置 → 通用与仪表盘」切换或关闭）。
+    var launchSplashStyle: LaunchSplashStyle = .starlightReveal
     /// 自动为每个项目维护一份规则生成（不使用 AI）的项目文档，随项目/任务增删改实时同步。
     var autoProjectDocsEnabled: Bool = true
     /// 启动时自动通过 GitHub Releases 静默检查新版本。
@@ -2369,6 +2418,7 @@ struct AppSettings: Codable, Equatable {
         dockCornerRadius = (try? c.decode(Double.self, forKey: .dockCornerRadius)) ?? 28
         dockBottomMargin = (try? c.decode(Double.self, forKey: .dockBottomMargin)) ?? 24
         dockAutoCollapseOnBlur = (try? c.decode(Bool.self, forKey: .dockAutoCollapseOnBlur)) ?? true
+        launchSplashStyle = (try? c.decode(LaunchSplashStyle.self, forKey: .launchSplashStyle)) ?? .starlightReveal
         autoProjectDocsEnabled = (try? c.decode(Bool.self, forKey: .autoProjectDocsEnabled)) ?? true
         autoCheckUpdatesOnLaunch = (try? c.decode(Bool.self, forKey: .autoCheckUpdatesOnLaunch)) ?? true
         skippedUpdateVersion = (try? c.decode(String.self, forKey: .skippedUpdateVersion)) ?? ""

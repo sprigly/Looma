@@ -788,7 +788,8 @@ final class AppUpdateManager: ObservableObject {
         }
     }
 
-    /// Saves all workspace data, spawns the atomic swap-and-relaunch helper, and terminates the current process.
+    /// Saves all workspace data, dismisses any blocking modal sheet, spawns the atomic
+    /// swap-and-relaunch helper, and cleanly terminates the current process.
     func restartAndApplyUpdate(store: AppStore) {
         guard case .readyToRestart(let stagedAppURL, let targetAppURL, let stagingDirURL, _) = downloadState else {
             return
@@ -803,18 +804,37 @@ final class AppUpdateManager: ObservableObject {
         store.saveToDisk(immediate: true)
         store.saveSecretsToDisk(immediate: true)
 
-        do {
-            isApplyingUpdateRestart = true
-            try AppUpdateService.launchSwapAndRelaunchHelper(
-                oldPID: ProcessInfo.processInfo.processIdentifier,
-                stagedAppURL: stagedAppURL,
-                targetAppURL: targetAppURL,
-                stagingDirURL: stagingDirURL
-            )
-            NSApp.terminate(nil)
-        } catch {
-            isApplyingUpdateRestart = false
-            downloadState = .failed("启动自动更新替换失败：\(error.localizedDescription)")
+        // Dismiss SwiftUI sheet and any attached AppKit modal sheets FIRST,
+        // because AppKit blocks NSApp.terminate(nil) while a window has an attachedSheet!
+        isApplyingUpdateRestart = true
+        presentedRelease = nil
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet)
+            }
+        }
+
+        Task { @MainActor [weak self] in
+            // Give AppKit one short animation beat to finish detaching the sheet
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard let self else { return }
+            do {
+                try AppUpdateService.launchSwapAndRelaunchHelper(
+                    oldPID: ProcessInfo.processInfo.processIdentifier,
+                    stagedAppURL: stagedAppURL,
+                    targetAppURL: targetAppURL,
+                    stagingDirURL: stagingDirURL
+                )
+                NSApp.terminate(nil)
+                // Failsafe: if any responder still delays termination after disk is already flushed,
+                // exit cleanly so the swapper script immediately swaps and relaunches the new version.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    Foundation.exit(0)
+                }
+            } catch {
+                self.isApplyingUpdateRestart = false
+                self.downloadState = .failed("启动自动更新替换失败：\(error.localizedDescription)")
+            }
         }
     }
 

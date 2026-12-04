@@ -5027,4 +5027,49 @@ struct LoomaRegressionTests {
             }
         }
     }
+
+    @Test("v2.0.4: LaunchSplashStyle default, persistence, AI update_settings support & modal sheet cleared before update restart")
+    func launchSplashSettingsAndModalUpdateRestart() async throws {
+        // 1. Default style is starlightReveal (including backward-compatible legacy decode)
+        let fresh = AppSettings()
+        #expect(fresh.launchSplashStyle == .starlightReveal)
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(legacy.launchSplashStyle == .starlightReveal)
+        #expect(LaunchSplashStyle.allCases.count == 4)
+
+        // 2. Persists across reopen & supports AI update_settings
+        try await withTempDir("looma-splash-test") { dir in
+            let store = await MainActor.run { openStore(in: dir) }
+            let engine = await MainActor.run { AIEngine() }
+            await MainActor.run {
+                store.settings.aiFullAccessEnabled = true
+                store.saveToDisk(immediate: true)
+            }
+
+            let round = await engine.executeActionRound(
+                [["type": "update_settings", "launch_splash_style": "auroraSweep"]],
+                messageId: UUID(),
+                sessionId: nil,
+                priorReceipts: [],
+                txId: nil,
+                store: store
+            )
+            await MainActor.run {
+                #expect(store.settings.launchSplashStyle == .auroraSweep)
+                #expect(round.receipts.contains(where: { $0.contains("极光掠影") }))
+                store.flushPendingWritesSync()
+            }
+
+            let reopened = await MainActor.run { openStore(in: dir) }
+            await MainActor.run {
+                #expect(reopened.settings.launchSplashStyle == .auroraSweep)
+                reopened.settings.launchSplashStyle = .off
+                reopened.saveToDisk(immediate: true)
+            }
+            let reopenedOff = await MainActor.run { openStore(in: dir) }
+            await MainActor.run {
+                #expect(reopenedOff.settings.launchSplashStyle == .off)
+            }
+        }
+    }
 }

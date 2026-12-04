@@ -86,6 +86,7 @@ final class AppStore: ObservableObject {
     @Published var spotlightInitialAIMode: Bool = false
     @Published var isQuickSwitcherOpen: Bool = false
     @Published var isSidebarCollapsed: Bool = false
+    @Published var splashPreviewTick: Int = 0
 
     // Atomic Undo Stack (3-Way Entity-Level Safe Rollback)
     @Published var activeToast: UndoToastState? = nil

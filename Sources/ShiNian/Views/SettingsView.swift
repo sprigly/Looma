@@ -266,6 +266,85 @@ struct SettingsView: View {
                 }
             }
 
+            // 1.5 Launch Splash Animation Style Picker + Live Preview
+            settingsCard(
+                title: "启动开屏动画",
+                subtitle: "打开应用时的轻盈品牌揭幕动效（主界面在底层并行加载，任意点击即可跳过）",
+                icon: "sparkles",
+                tint: DS.warmAmber
+            ) {
+                VStack(spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(LaunchSplashStyle.allCases) { style in
+                            let selected = store.settings.launchSplashStyle == style
+                            Button {
+                                withAnimation(DS.springSnappy) {
+                                    store.settings.launchSplashStyle = style
+                                    store.saveToDisk()
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(selected ? DS.warmAmberSoft : DS.surfaceMuted)
+                                            .frame(width: 30, height: 30)
+                                        Image(systemName: style.icon)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(selected ? DS.warmAmber : DS.inkTertiary)
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(style.label)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(selected ? DS.inkPrimary : DS.inkSecondary)
+                                        Text(style.shortDesc)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(DS.inkTertiary)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(selected ? DS.warmAmber : DS.borderMedium)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(selected ? DS.warmAmberSoft.opacity(0.45) : DS.surfaceMuted.opacity(0.55))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(selected ? DS.warmAmberBorder : DS.borderSubtle, lineWidth: selected ? 1.2 : 1)
+                                        .allowsHitTesting(false)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            }
+                            .buttonStyle(TactileButtonStyle(scale: 0.985))
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Text(store.settings.launchSplashStyle == .off
+                             ? "已关闭开屏动画，启动时将直接进入主界面"
+                             : "当前风格：\(store.settings.launchSplashStyle.label)（\(store.settings.launchSplashStyle.shortDesc)）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.inkTertiary)
+                        Spacer()
+                        Button {
+                            store.splashPreviewTick &+= 1
+                        } label: {
+                            Label("预览效果", systemImage: "play.fill")
+                        }
+                        .buttonStyle(PillActionButtonStyle(foreground: DS.warmAmber, background: DS.warmAmberSoft, border: DS.warmAmberBorder))
+                        .disabled(store.settings.launchSplashStyle == .off)
+                    }
+                }
+            }
+
             // 2. Dashboard Modules 2x2 Visual Grid + Project Limit
             settingsCard(
                 title: "首页仪表盘模块",

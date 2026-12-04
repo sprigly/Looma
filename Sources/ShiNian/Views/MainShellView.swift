@@ -18,6 +18,9 @@ struct MainShellView: View {
     @State private var newCategoryTargetProjectId: UUID? = nil
     @State private var newCategoryAlertName: String = ""
     @State private var showNewCategoryAlert: Bool = false
+    @State private var activeSplashStyle: LaunchSplashStyle? = nil
+    @State private var activeSplashRunId: UUID = UUID()
+    @State private var didRunInitialSplash: Bool = false
     @FocusState private var isProjectSearchFocused: Bool
     @Namespace private var navNS
 
@@ -134,6 +137,30 @@ struct MainShellView: View {
                 QuickSwitcherOverlay()
                     .zIndex(45)
             }
+
+            // Native Launch Splash Overlay (runs once on launch or on Settings preview; click anywhere to skip)
+            if let splashStyle = activeSplashStyle, splashStyle != .off {
+                LaunchSplashOverlay(style: splashStyle) {
+                    activeSplashStyle = nil
+                }
+                .id(activeSplashRunId)
+                .zIndex(60)
+            }
+        }
+        .onAppear {
+            if !didRunInitialSplash {
+                didRunInitialSplash = true
+                if !previewInlineBottomAI && store.settings.launchSplashStyle != .off {
+                    activeSplashRunId = UUID()
+                    activeSplashStyle = store.settings.launchSplashStyle
+                }
+            }
+        }
+        .onChange(of: store.splashPreviewTick) { _, _ in
+            let style = store.settings.launchSplashStyle
+            guard style != .off else { return }
+            activeSplashRunId = UUID()
+            activeSplashStyle = style
         }
         .preferredColorScheme(store.settings.appearance.colorScheme)
         .onKeyPress(.escape) {
