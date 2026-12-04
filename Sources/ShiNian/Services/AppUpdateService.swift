@@ -569,12 +569,24 @@ final class AppUpdateManager: ObservableObject {
     func scheduleLaunchCheckIfNeeded(store: AppStore) {
         guard !launchCheckScheduled else { return }
         launchCheckScheduled = true
-        guard store.settings.autoCheckUpdatesOnLaunch else { return }
 
         Task { [weak self, weak store] in
+            // Initial quiet check 3 seconds after launch
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, let store, store.settings.autoCheckUpdatesOnLaunch else { return }
-            await self.checkForUpdates(store: store, manual: false)
+            guard let self, let store else { return }
+            if store.settings.autoCheckUpdatesOnLaunch {
+                await self.checkForUpdates(store: store, manual: false)
+            }
+
+            // Periodic quiet background check every 24 hours for long-running sessions
+            let dayNanos: UInt64 = 24 * 60 * 60 * 1_000_000_000
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: dayNanos)
+                guard !Task.isCancelled else { break }
+                if store.settings.autoCheckUpdatesOnLaunch && !self.isReadyToRestart {
+                    await self.checkForUpdates(store: store, manual: false)
+                }
+            }
         }
     }
 

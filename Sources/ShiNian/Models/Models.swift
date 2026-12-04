@@ -15,8 +15,8 @@ struct AppReleaseNote: Identifiable, Equatable {
 
 enum AppVersionInfo {
     /// Fallback semantic version when running outside an `.app` bundle (e.g., `swift run` / `swift test`).
-    static let fallbackSemanticVersion = "2.0.2"
-    static let fallbackBuildNumber = "34"
+    static let fallbackSemanticVersion = "2.0.3"
+    static let fallbackBuildNumber = "35"
 
     /// Public GitHub repository for open-source Releases & update checks.
     static let githubOwner = "sprigly"
@@ -26,6 +26,16 @@ enum AppVersionInfo {
 
     /// Curated user-facing release timeline shown in Settings -> About.
     static let releaseHistory: [AppReleaseNote] = [
+        AppReleaseNote(
+            version: "v2.0.3",
+            date: "2026-12-05",
+            title: "支持长期常驻后台时每 24 小时自动静默检查更新",
+            tag: "体验优化",
+            highlights: [
+                "版本更新检查新增 24 小时后台定时复查：即使多天不关闭应用，也会在开启「启动时自动检查 GitHub 新版本」时静默检测新发布并及时提醒（已暂存待重启或已跳过的版本不会重复打扰）",
+                "同步优化版本更新通知体验与发行校验流程"
+            ]
+        ),
         AppReleaseNote(
             version: "v2.0.2",
             date: "2026-12-05",
