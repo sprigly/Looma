@@ -1,0 +1,2195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>拾光 · Looma — 全局灵动 AI 浮窗 V2.2 原型</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @property --prism-angle {
+      syntax: '<angle>';
+      initial-value: 0deg;
+      inherits: false;
+    }
+
+    @keyframes prismSpin {
+      from { --prism-angle: 0deg; }
+      to   { --prism-angle: 360deg; }
+    }
+
+    @keyframes orbPulse {
+      0%, 100% { transform: scale(1) rotate(0deg); }
+      50%      { transform: scale(1.12) rotate(180deg); }
+    }
+
+    @keyframes shimmerText {
+      0%   { background-position: 200% center; }
+      100% { background-position: -200% center; }
+    }
+
+    @keyframes streamBeam {
+      0%   { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
+
+    @keyframes caretPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: 0.28; transform: scale(0.72); }
+    }
+
+    @keyframes panelReveal {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes toastDrop {
+      from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+      to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    }
+
+    @keyframes chipPop {
+      from { opacity: 0; transform: scale(0.88); }
+      to   { opacity: 1; transform: scale(1); }
+    }
+
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 680px;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      min-height: 680px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: background 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .stage[data-theme="light"] {
+      background:
+        radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.08), transparent 45%),
+        radial-gradient(circle at 84% 78%, rgba(245, 158, 11, 0.09), transparent 48%),
+        linear-gradient(180deg, #F8F7F3 0%, #EFECE5 100%);
+      --glass-bg: rgba(255, 255, 255, 0.78);
+      --glass-solid: rgba(255, 255, 255, 0.96);
+      --glass-sub: rgba(28, 25, 23, 0.045);
+      --glass-hover: rgba(28, 25, 23, 0.075);
+      --glass-border: rgba(28, 25, 23, 0.09);
+      --ink-1: #1C1917;
+      --ink-2: #57534E;
+      --ink-3: #8C857D;
+      --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(28, 25, 23, 0.04);
+      --shadow: 0 24px 60px -12px rgba(28, 25, 23, 0.18), 0 6px 20px -4px rgba(28, 25, 23, 0.08);
+      --glint: rgba(124, 58, 237, 0.09);
+      --user-bg: #1C1917;
+      --user-fg: #FAFAF9;
+      --ai-bg: rgba(247, 246, 242, 0.85);
+      --code-bg: #F5F4EF;
+      --code-bar: #EBE8E0;
+      --syn-kw: #7C3AED;
+      --syn-str: #0F766E;
+      --syn-num: #C2410C;
+      --syn-com: #9CA3AF;
+      --syn-type: #2563EB;
+    }
+
+    .stage[data-theme="dark"] {
+      background:
+        radial-gradient(circle at 22% 18%, rgba(124, 58, 237, 0.15), transparent 44%),
+        radial-gradient(circle at 80% 78%, rgba(56, 189, 248, 0.11), transparent 46%),
+        linear-gradient(180deg, #111216 0%, #0A0B0E 100%);
+      --glass-bg: rgba(26, 28, 36, 0.78);
+      --glass-solid: rgba(26, 28, 36, 0.95);
+      --glass-sub: rgba(255, 255, 255, 0.065);
+      --glass-hover: rgba(255, 255, 255, 0.11);
+      --glass-border: rgba(255, 255, 255, 0.11);
+      --ink-1: #F4F3EE;
+      --ink-2: #A8A49E;
+      --ink-3: #6F6D68;
+      --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+      --shadow: 0 28px 70px -10px rgba(0, 0, 0, 0.68), 0 8px 24px -4px rgba(0, 0, 0, 0.45);
+      --glint: rgba(167, 139, 250, 0.14);
+      --user-bg: #F4F3EE;
+      --user-fg: #141518;
+      --ai-bg: rgba(255, 255, 255, 0.045);
+      --code-bg: #13151B;
+      --code-bar: #1D202A;
+      --syn-kw: #C4B5FD;
+      --syn-str: #5EEAD4;
+      --syn-num: #FDBA74;
+      --syn-com: #64748B;
+      --syn-type: #93C5FD;
+    }
+
+    .stage[data-theme="wallpaper"] {
+      background:
+        radial-gradient(ellipse at 16% 18%, rgba(192, 132, 252, 0.52), transparent 52%),
+        radial-gradient(ellipse at 85% 25%, rgba(56, 189, 248, 0.44), transparent 50%),
+        radial-gradient(ellipse at 52% 90%, rgba(251, 146, 60, 0.38), transparent 52%),
+        linear-gradient(135deg, #17153B 0%, #2E236C 44%, #0F172A 100%);
+      --glass-bg: rgba(20, 22, 34, 0.68);
+      --glass-solid: rgba(20, 22, 34, 0.90);
+      --glass-sub: rgba(255, 255, 255, 0.09);
+      --glass-hover: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(255, 255, 255, 0.18);
+      --ink-1: #F8FAFC;
+      --ink-2: #CBD5E1;
+      --ink-3: #94A3B8;
+      --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+      --shadow: 0 30px 76px -10px rgba(8, 8, 24, 0.72), 0 8px 24px rgba(0, 0, 0, 0.35);
+      --glint: rgba(196, 181, 253, 0.18);
+      --user-bg: #F8FAFC;
+      --user-fg: #0F172A;
+      --ai-bg: rgba(255, 255, 255, 0.075);
+      --code-bg: rgba(12, 14, 24, 0.78);
+      --code-bar: rgba(255, 255, 255, 0.06);
+      --syn-kw: #D8B4FE;
+      --syn-str: #67E8F9;
+      --syn-num: #FCD34D;
+      --syn-com: #94A3B8;
+      --syn-type: #93C5FD;
+    }
+
+    .proto-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 18px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border-bottom: 1px solid var(--glass-border);
+      color: var(--ink-1);
+      z-index: 20;
+    }
+
+    .p-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4.5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--glass-sub);
+      border: 1px solid var(--glass-border);
+      color: var(--ink-2);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .p-chip:hover { color: var(--ink-1); border-color: rgba(124, 58, 237, 0.4); }
+    .p-chip.active {
+      background: rgba(124, 58, 237, 0.15);
+      border-color: rgba(124, 58, 237, 0.48);
+      color: #7C3AED;
+      font-weight: 600;
+    }
+    [data-theme="dark"] .p-chip.active,
+    [data-theme="wallpaper"] .p-chip.active { color: #C4B5FD; }
+
+    /* ================================================================ */
+    /* ONE-PIECE MORPHING LIQUID-GLASS VESSEL                           */
+    /* ================================================================ */
+    .vessel-anchor {
+      position: fixed;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%);
+      z-index: 40;
+      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+    .vessel-anchor.is-hidden {
+      opacity: 0;
+      transform: translateX(-50%) translateY(30px) scale(0.94);
+      pointer-events: none;
+    }
+
+    .vessel-halo {
+      position: absolute;
+      inset: -8px -12px -12px -12px;
+      border-radius: 36px;
+      background: conic-gradient(
+        from var(--prism-angle),
+        rgba(124, 58, 237, 0.48),
+        rgba(59, 91, 219, 0.42),
+        rgba(56, 189, 248, 0.42),
+        rgba(245, 158, 11, 0.34),
+        rgba(236, 72, 153, 0.38),
+        rgba(124, 58, 237, 0.48)
+      );
+      filter: blur(26px);
+      opacity: 0.14;
+      pointer-events: none;
+      z-index: -1;
+      transition: opacity 0.4s ease, filter 0.4s ease;
+    }
+
+    .vessel.state-focused .vessel-halo {
+      opacity: 0.36;
+      animation: prismSpin 6.5s linear infinite;
+    }
+    .vessel.state-streaming .vessel-halo {
+      opacity: 0.62;
+      filter: blur(30px);
+      animation: prismSpin 2.6s linear infinite;
+    }
+
+    .vessel {
+      position: relative;
+      width: 564px;
+      max-width: calc(100vw - 28px);
+      padding: 1.5px;
+      border-radius: 28px;
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.28), rgba(59, 91, 219, 0.16), rgba(245, 158, 11, 0.20));
+      box-shadow: var(--shadow);
+      transition:
+        width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+        border-radius 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+        padding 0.25s ease;
+    }
+
+    .vessel.state-expanded {
+      width: 620px;
+      border-radius: 22px;
+    }
+
+    .vessel.state-focused,
+    .vessel.state-streaming {
+      background: conic-gradient(
+        from var(--prism-angle),
+        #7C3AED, #3B5BDB, #38BDF8, #F59E0B, #EC4899, #7C3AED
+      );
+      animation: prismSpin 5.5s linear infinite;
+    }
+
+    .vessel.state-streaming {
+      padding: 2px;
+      animation-duration: 2.4s;
+    }
+
+    .vessel-surface {
+      position: relative;
+      width: 100%;
+      border-radius: inherit;
+      background: var(--glass-bg);
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      box-shadow: var(--bevel);
+      color: var(--ink-1);
+      overflow: hidden;
+    }
+
+    .vessel-glint {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), var(--glint), transparent 72%);
+      z-index: 0;
+    }
+    .vessel:hover .vessel-glint { opacity: 1; }
+
+    .upper-cavity {
+      position: relative;
+      z-index: 1;
+      animation: panelReveal 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .stream-beam {
+      height: 2px;
+      width: 100%;
+      background: linear-gradient(90deg, #7C3AED, #38BDF8, #F59E0B, #EC4899, #7C3AED);
+      background-size: 200% 100%;
+      animation: streamBeam 1.6s linear infinite;
+    }
+
+    .orb {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: conic-gradient(from var(--prism-angle), #7C3AED, #3B5BDB, #38BDF8, #8B5CF6, #7C3AED);
+      box-shadow: 0 3px 12px rgba(124, 58, 237, 0.38), inset 0 1px 1.5px rgba(255, 255, 255, 0.55);
+    }
+    .vessel.state-streaming .orb { animation: prismSpin 2s linear infinite; }
+    .vessel.state-streaming .orb svg { animation: orbPulse 1.7s ease-in-out infinite; }
+
+    .v-btn {
+      position: relative;
+      height: 30px;
+      min-width: 30px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      flex-shrink: 0;
+      color: var(--ink-2);
+      background: transparent;
+      transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .v-btn:hover { background: var(--glass-hover); color: var(--ink-1); }
+    .v-btn:active { transform: scale(0.92); }
+    .v-btn.is-active {
+      background: rgba(124, 58, 237, 0.14);
+      border-color: rgba(124, 58, 237, 0.32);
+      color: #7C3AED;
+    }
+    [data-theme="dark"] .v-btn.is-active,
+    [data-theme="wallpaper"] .v-btn.is-active { color: #C4B5FD; }
+
+    /* Subtle amber protection dot on History icon when unsaved temp drafts exist */
+    .draft-dot {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 999px;
+      background: #F59E0B;
+      box-shadow: 0 0 0 2px var(--glass-solid);
+    }
+
+    .saved-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 8px 0 9px;
+      border-radius: 999px;
+      background: rgba(124, 58, 237, 0.12);
+      border: 1px solid rgba(124, 58, 237, 0.28);
+      color: #6D28D9;
+      font-size: 12px;
+      font-weight: 600;
+      max-width: 155px;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    [data-theme="dark"] .saved-pill,
+    [data-theme="wallpaper"] .saved-pill {
+      color: #C4B5FD;
+      background: rgba(139, 92, 246, 0.18);
+      border-color: rgba(167, 139, 250, 0.34);
+    }
+    .saved-pill:hover { border-color: rgba(124, 58, 237, 0.55); }
+
+    /* Mounted @Project / @Doc Context Strip (inside vessel right above input row) */
+    .mount-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2.5px 7px 2.5px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-sub);
+      color: var(--ink-1);
+      animation: chipPop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Model + Thinking Effort Trigger Pill */
+    .model-trigger {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-sub);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      max-width: 184px;
+      transition: all 0.18s ease;
+    }
+    .model-trigger:hover, .model-trigger.is-open {
+      color: var(--ink-1);
+      border-color: rgba(124, 58, 237, 0.42);
+      background: rgba(124, 58, 237, 0.10);
+    }
+    .effort-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 1.5px;
+      height: 10px;
+    }
+    .effort-bars i {
+      display: block;
+      width: 2px;
+      border-radius: 1px;
+      background: currentColor;
+      opacity: 0.24;
+      transition: opacity 0.18s ease, background 0.18s ease;
+    }
+    .effort-bars i:nth-child(1) { height: 4px; }
+    .effort-bars i:nth-child(2) { height: 7px; }
+    .effort-bars i:nth-child(3) { height: 10px; }
+    .effort-bars[data-lvl="1"] i:nth-child(1) { opacity: 1; background: #10B981; }
+    .effort-bars[data-lvl="2"] i:nth-child(1),
+    .effort-bars[data-lvl="2"] i:nth-child(2) { opacity: 1; background: #3B5BDB; }
+    .effort-bars[data-lvl="3"] i { opacity: 1; background: #7C3AED; }
+
+    /* Smoothly Collapsible Send / Stop Orb & Fold Chevron */
+    .send-slot, .fold-slot {
+      width: 30px;
+      height: 30px;
+      flex-shrink: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, margin 0.22s ease;
+    }
+    .send-slot.is-collapsed, .fold-slot.is-collapsed {
+      width: 0;
+      opacity: 0;
+      margin-left: -8px;
+      pointer-events: none;
+    }
+    .send-orb {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      background: linear-gradient(135deg, #7C3AED, #3B5BDB);
+      color: #FFFFFF;
+      box-shadow: 0 3px 12px rgba(99, 102, 241, 0.36);
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
+    }
+    .send-orb:hover { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(99, 102, 241, 0.48); }
+    .send-orb:active { transform: scale(0.92); }
+    .send-orb.is-stop { background: #DC2626; box-shadow: 0 3px 12px rgba(220, 38, 38, 0.38); }
+
+    .dock-textarea {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      resize: none;
+      color: var(--ink-1);
+      font-size: 14px;
+      line-height: 1.45;
+      max-height: 92px;
+      padding: 4px 0;
+    }
+    .dock-textarea::placeholder { color: var(--ink-3); }
+
+    .shimmer-label {
+      background: linear-gradient(90deg, var(--ink-2) 0%, #8B5CF6 45%, #38BDF8 55%, var(--ink-2) 100%);
+      background-size: 200% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: shimmerText 2.2s linear infinite;
+    }
+
+    .nice-scroll::-webkit-scrollbar { width: 5px; }
+    .nice-scroll::-webkit-scrollbar-track { background: transparent; }
+    .nice-scroll::-webkit-scrollbar-thumb { background: var(--glass-border); border-radius: 99px; }
+
+    .vault-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      color: var(--ink-1);
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .vault-row:hover, .vault-row.kb-focus {
+      background: var(--glass-sub);
+      border-color: var(--glass-border);
+    }
+    .vault-row.is-current {
+      background: rgba(124, 58, 237, 0.11);
+      border-color: rgba(124, 58, 237, 0.30);
+    }
+    .vault-row .row-del-btn {
+      opacity: 0;
+      transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+    }
+    .vault-row:hover .row-del-btn {
+      opacity: 1;
+    }
+    .vault-row .row-del-btn:hover {
+      background: rgba(220, 38, 38, 0.14);
+      color: #DC2626;
+    }
+
+    .effort-seg {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--glass-sub);
+      border: 1px solid var(--glass-border);
+    }
+    .effort-opt {
+      padding: 6px 8px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.16s ease;
+      color: var(--ink-2);
+    }
+    .effort-opt:hover { color: var(--ink-1); }
+    .effort-opt.active {
+      background: var(--glass-solid);
+      border-color: rgba(124, 58, 237, 0.32);
+      color: var(--ink-1);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Markdown Rich Styling */
+    .md-prose { font-size: 13px; line-height: 1.66; color: var(--ink-1); }
+    .md-prose h3 { font-size: 14px; font-weight: 700; margin: 4px 0 6px; }
+    .md-prose p { margin: 0 0 8px; }
+    .md-prose p:last-child { margin-bottom: 0; }
+    .md-prose strong { font-weight: 650; }
+    .md-prose code.ic {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      padding: 1.5px 5.5px;
+      border-radius: 5px;
+      background: rgba(124, 58, 237, 0.12);
+      color: #6D28D9;
+    }
+    [data-theme="dark"] .md-prose code.ic,
+    [data-theme="wallpaper"] .md-prose code.ic { color: #C4B5FD; background: rgba(139, 92, 246, 0.22); }
+    .md-prose blockquote {
+      margin: 6px 0 9px;
+      padding: 7px 11px;
+      border-left: 3px solid #7C3AED;
+      border-radius: 0 9px 9px 0;
+      background: rgba(124, 58, 237, 0.08);
+      color: var(--ink-2);
+      font-size: 12.5px;
+    }
+    .md-prose ul, .md-prose ol { margin: 4px 0 8px; padding-left: 18px; }
+    .md-prose li { margin-bottom: 3px; }
+    .md-prose table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0;
+      font-size: 12px;
+      border-radius: 9px;
+      overflow: hidden;
+      border: 1px solid var(--glass-border);
+    }
+    .md-prose th {
+      text-align: left;
+      padding: 6px 10px;
+      background: var(--code-bar);
+      font-weight: 650;
+      border-bottom: 1px solid var(--glass-border);
+    }
+    .md-prose td {
+      padding: 6px 10px;
+      background: var(--code-bg);
+      color: var(--ink-2);
+      border-bottom: 1px solid var(--glass-border);
+    }
+    .md-prose tr:last-child td { border-bottom: none; }
+
+    .code-box {
+      margin: 8px 0;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--glass-border);
+      background: var(--code-bg);
+    }
+    .code-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 10px;
+      background: var(--code-bar);
+      border-bottom: 1px solid var(--glass-border);
+      font-size: 11px;
+      color: var(--ink-3);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .code-box pre {
+      margin: 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      line-height: 1.55;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .tok-kw { color: var(--syn-kw); font-weight: 600; }
+    .tok-str { color: var(--syn-str); }
+    .tok-num { color: var(--syn-num); }
+    .tok-com { color: var(--syn-com); font-style: italic; }
+    .tok-type { color: var(--syn-type); }
+
+    .stream-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 99px;
+      background: linear-gradient(135deg, #7C3AED, #38BDF8);
+      margin-left: 5px;
+      vertical-align: middle;
+      animation: caretPulse 0.85s ease-in-out infinite;
+    }
+
+    .save-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3.5px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.34);
+      color: #C26709;
+      transition: all 0.16s ease;
+    }
+    [data-theme="dark"] .save-pill,
+    [data-theme="wallpaper"] .save-pill { color: #FBBF24; }
+    .save-pill:hover { background: rgba(245, 158, 11, 0.24); transform: translateY(-0.5px); }
+
+    .toast-pill {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: var(--glass-solid);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+      color: var(--ink-1);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 60;
+      animation: toastDrop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" class="stage" data-theme="light">
+    <!-- Top Prototype Test Controls -->
+    <header class="proto-bar">
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex items-center gap-1.5 text-xs font-bold tracking-tight">
+          <span class="w-2 h-2 rounded-full bg-violet-500"></span>
+          拾光 · Looma 灵动浮窗 V2.2
+        </span>
+        <span class="opacity-30 text-xs">|</span>
+        <div class="flex items-center gap-1">
+          <button class="p-chip active" data-theme-btn="light">暖纸浅色</button>
+          <button class="p-chip" data-theme-btn="dark">深色墨韵</button>
+          <button class="p-chip" data-theme-btn="wallpaper">桌面壁纸</button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <button id="demo-at" class="p-chip">试 `@` 选项目</button>
+        <button id="demo-models" class="p-chip">试多模型与思考</button>
+        <button id="demo-draft-protect" class="p-chip">试误关临时保护</button>
+        <button id="demo-summon" class="p-chip active">⌥ ⇧ A 呼出/收起</button>
+      </div>
+    </header>
+
+    <!-- Calm Backdrop Guide -->
+    <div class="flex-1 flex items-center justify-center px-6 pb-24 pointer-events-none select-none">
+      <div class="text-center max-w-lg" style="color: var(--ink-3);">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-3"
+             style="background: var(--glass-sub); border: 1px solid var(--glass-border); color: var(--ink-2);">
+          新增：临时聊天防误关草稿保护 · `@` 实时关联项目与文档
+        </div>
+        <p class="text-xs leading-relaxed">
+          ① <strong>防误关保护</strong>：按 <kbd class="px-1.5 py-0.5 rounded font-mono text-[11px]" style="background: var(--glass-sub); border: 1px solid var(--glass-border);">⌥ ⇧ A</kbd> 或点 <kbd class="px-1.5 py-0.5 rounded font-mono text-[11px]" style="background: var(--glass-sub); border: 1px solid var(--glass-border);">✕</kbd> 收起浮窗时<strong>绝不清空临时对话</strong>，而是静默存入 24 小时「临时草稿箱」（左侧历史图标亮起一枚极轻暖色小圆点，点开可一键继续、存为正式会话或手动丢弃；就算手滑点「清空」也支持 5 秒撤销）；<br/>
+          ② <strong>`@` 选择项目/文档</strong>：在输入框直接敲 <kbd class="px-1.5 py-0.5 rounded font-mono text-[11px]" style="background: var(--glass-sub); border: 1px solid var(--glass-border);">@</kbd>，原地展开进行中项目与关联文档列表，上下键或点击挂载为上下文标签（支持同时 `@` 多个项目）。
+        </p>
+      </div>
+    </div>
+
+    <div id="toast-root"></div>
+
+    <!-- ================================================================ -->
+    <!-- ONE-PIECE MORPHING LIQUID-GLASS AI VESSEL                        -->
+    <!-- ================================================================ -->
+    <div id="vessel-anchor" class="vessel-anchor">
+      <div id="vessel" class="vessel">
+        <div class="vessel-halo"></div>
+        <div id="vessel-surface" class="vessel-surface">
+          <div class="vessel-glint"></div>
+
+          <!-- SINGLE MORPHING UPPER CAVITY ('none' | 'vault' | 'model' | 'mention' | 'slash' | 'chat') -->
+          <div id="upper-cavity" class="upper-cavity hidden"></div>
+
+          <!-- 2px Liquid Stream Beam -->
+          <div id="stream-beam" class="stream-beam hidden"></div>
+
+          <!-- Mounted @Project / @Doc Context Strip (ONLY visible when ≥1 @item is mounted) -->
+          <div id="mounted-strip" class="relative z-10 hidden flex-wrap items-center gap-1.5 px-3.5 pt-2.5 pb-0.5"></div>
+
+          <!-- ALWAYS-ANCHORED BOTTOM INPUT CAPSULE -->
+          <div class="relative z-10 flex items-center gap-2 px-3 py-2.5">
+            <!-- Luminous Looma Orb -->
+            <div class="orb" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                <path d="M12 2L14.3 9.7L22 12L14.3 14.3L12 22L9.7 14.3L2 12L9.7 9.7L12 2Z" fill="white"/>
+              </svg>
+            </div>
+
+            <!-- Left Session Switcher (with subtle amber dot when recoverable temp drafts exist) -->
+            <div id="left-session-slot" class="flex items-center"></div>
+
+            <!-- Auto-Growing Input -->
+            <textarea
+              id="input-box"
+              class="dock-textarea"
+              rows="1"
+              placeholder="问点什么，敲 @ 选项目，或 / 指令…"
+            ></textarea>
+
+            <!-- Multi-Model + Thinking Effort Trigger Pill -->
+            <button id="btn-model" class="model-trigger" type="button" title="切换模型与思考强度 (⌘M)">
+              <span id="model-name-short" class="font-mono truncate">gemini-2.5-pro</span>
+              <span id="model-effort-bars" class="effort-bars" data-lvl="2" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+            </button>
+
+            <!-- Fold/Unfold Chevron (HIDDEN when active chat has 0 messages) -->
+            <div id="fold-slot" class="fold-slot is-collapsed">
+              <button id="btn-fold" class="v-btn" type="button" title="收起/展开对话内容">
+                <svg id="fold-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" class="transition-transform duration-200">
+                  <path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Send / Stop Orb (HIDDEN when input is empty & not streaming) -->
+            <div id="send-slot" class="send-slot is-collapsed">
+              <button id="btn-send" class="send-orb" type="button" title="发送 (Enter)">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path d="M8 12.5V3.5M8 3.5L4 7.5M8 3.5L12 7.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Explicit Close Button (Hides safely without wiping temp chat!) -->
+            <button id="btn-close" class="v-btn" type="button" title="收起浮窗（保留临时草稿，再按 ⌥ ⇧ A 呼出）">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Data & State
+    // =========================================================================
+    const CATEGORIES = [
+      { id: 'all',     label: '全部', color: '#7C3AED' },
+      { id: 'project', label: '项目', color: '#3B5BDB' },
+      { id: 'idea',    label: '灵感', color: '#F59E0B' },
+      { id: 'general', label: '日常', color: '#10B981' },
+    ];
+
+    const THINKING_LEVELS = [
+      { id: 'off',    lvl: 0, label: '关闭', desc: '极速直出', apiParam: 'off' },
+      { id: 'low',    lvl: 1, label: '轻度', desc: '快速校核', apiParam: 'low' },
+      { id: 'medium', lvl: 2, label: '均衡', desc: '默认推荐', apiParam: 'medium' },
+      { id: 'high',   lvl: 3, label: '深度', desc: '充分推理', apiParam: 'high' },
+    ];
+
+    const THIRD_PARTY_MODELS = [
+      { id: 'deepseek-chat',            group: 'DeepSeek',  supportsThinking: false, tag: '极速' },
+      { id: 'deepseek-reasoner',        group: 'DeepSeek',  supportsThinking: true,  tag: '推理' },
+      { id: 'claude-sonnet-4-20250514', group: 'Anthropic', supportsThinking: true,  tag: '均衡' },
+      { id: 'gpt-4.1',                  group: 'OpenAI',    supportsThinking: false, tag: '全能' },
+      { id: 'o4-mini',                  group: 'OpenAI',    supportsThinking: true,  tag: '推理' },
+      { id: 'gemini-2.5-pro',           group: 'Google',    supportsThinking: true,  tag: '长文' },
+      { id: 'gemini-2.5-flash',         group: 'Google',    supportsThinking: true,  tag: '极速' },
+      { id: 'qwen-max',                 group: 'Qwen',      supportsThinking: false, tag: '中文' },
+      { id: 'qwq-plus',                 group: 'Qwen',      supportsThinking: true,  tag: '推理' },
+    ];
+
+    // Local Projects & Linked Docs available for `@` Mention mounting (L1/L2 Context)
+    const MENTIONABLES = [
+      {
+        id: 'proj-minigame',
+        kind: 'project',
+        name: '制作微信小游戏',
+        color: '#3B5BDB',
+        meta: '进行中 · 1/6 完成 · 1 项待跟进',
+        contextSnippet: '等待中任务「注册小程序」（今天跟进），下次继续：先查审核状态并调顺第 3 关连击音效。'
+      },
+      {
+        id: 'proj-blog',
+        kind: 'project',
+        name: '个人独立博客改版',
+        color: '#0D9488',
+        meta: '进行中 · 1/3 完成 · 1 项待跟进',
+        contextSnippet: '等待中任务「确认自定义域名 DNS 与 HTTPS 证书生效」，下次继续：接入 RSS 订阅与年份归档页。'
+      },
+      {
+        id: 'proj-nas',
+        kind: 'project',
+        name: '家庭 NAS 自动化备份',
+        color: '#D97706',
+        meta: '进行中 · 1/2 完成',
+        contextSnippet: 'R2 Bucket 权限已验证，待做：验证 Restic 增量快照单文件恢复流程。'
+      },
+      {
+        id: 'doc-gameplay',
+        kind: 'doc',
+        name: '小游戏玩法草案.md',
+        color: '#6366F1',
+        meta: '关联项目：制作微信小游戏',
+        contextSnippet: '核心循环 90 秒单局轻策略消除 + 轻肉鸽增益，首包控制在 4MB 以内。'
+      },
+      {
+        id: 'doc-design',
+        kind: 'doc',
+        name: '极简排版与色彩规范.md',
+        color: '#0D9488',
+        meta: '关联项目：个人独立博客改版',
+        contextSnippet: '暖纸画布 #F6F5F0、正文墨色 #1C1917、行高 1.75、克制钴蓝强调色。'
+      }
+    ];
+
+    const SLASH_COMMANDS = [
+      { cmd: '/model',    icon: '🎛️', title: '选择模型与思考强度', desc: '切换第三方多模型并调节 4 档思考深度（⌘M）' },
+      { cmd: '/sessions', icon: '🗂️', title: '历史会话与临时草稿', desc: '打开分类会话列表或找回未保存的临时对话（⌘J）' },
+      { cmd: '/idea',     icon: '💡', title: '零延迟记为想法', desc: '直接落盘到 拾光 想法库，不消耗 Token' },
+      { cmd: '/followup', icon: '🔔', title: '改约任务跟进日期', desc: '例：把「注册小程序」改约到下周一上午' },
+      { cmd: '/save',     icon: '✦',  title: '将当前临时对话存为会话', desc: '命名并归类沉淀到历史会话列表' },
+    ];
+
+    const state = {
+      theme: 'light',
+      visible: true,
+      focused: false,
+      // Single unified cavity: 'none' | 'vault' | 'model' | 'mention' | 'slash' | 'chat'
+      cavity: 'none',
+      activeSessionId: null,
+      tempMessages: [],
+      // Protected recoverable temporary drafts (never lost on close/hide!)
+      tempDrafts: [],
+      lastClearedBackup: null,
+      // Mounted @Projects / @Docs for current prompt
+      mountedIds: [],
+      mentionQuery: '',
+      mentionStartPos: -1,
+      // Multi-model & Thinking Intensity
+      selectedModelId: 'gemini-2.5-pro',
+      thinkingEffort: 'medium',
+      modelSearchQuery: '',
+      modelFilter: 'all',
+      // Vault filters
+      vaultCategory: 'all',
+      vaultQuery: '',
+      kbIndex: 0,
+      isRenamingSave: false,
+      saveDraftTitle: '',
+      saveDraftCat: 'project',
+      isStreaming: false,
+      streamTimer: null,
+      savedSessions: [
+        {
+          id: 's-1',
+          title: '微信小游戏 · 审核与包体',
+          category: 'project',
+          color: '#3B5BDB',
+          updatedAt: '8 分钟前',
+          messages: [
+            { role: 'user', content: '微信小游戏首包怎么压到 4MB 以内？', mentions: ['制作微信小游戏'] },
+            {
+              role: 'assistant',
+              model: 'deepseek-reasoner',
+              effortLabel: '深度',
+              reasoning: '先抓出主包占比最高的三块：PNG 贴图、音频资源和关卡配置，按优先级给出落地清单。',
+              thinkingSec: '1.8s',
+              content: `### 首包瘦身 3 步清单\n\n> 原则：主包仅保留 **首屏与核心循环**，其余关卡全走 \`subpackages\` 按需拉取。\n\n- **贴图**：PNG 批量转 \`WebP\`（质量 82），体积立降 ~60%\n- **音频**：BGM 放 CDN，首包只留 1 组轻量交互音效\n- **分包配置**：在 \`game.json\` 中拆分 2~10 关资源`
+            }
+          ]
+        },
+        {
+          id: 's-2',
+          title: '独立博客 · 暗色排版规范',
+          category: 'project',
+          color: '#0D9488',
+          updatedAt: '昨天',
+          messages: [
+            { role: 'user', content: '给我一套护眼的深色阅读配色表', mentions: ['个人独立博客改版'] },
+            {
+              role: 'assistant',
+              model: 'claude-sonnet-4-20250514',
+              effortLabel: '均衡',
+              content: `### 护眼暗色阅读规范\n\n| 角色 | 色值 | 说明 |\n| --- | --- | --- |\n| 画布底色 | \`#111216\` | 微暖炭黑，避免纯黑眩光 |\n| 正文墨色 | \`#F4F3EE\` | 象牙白，13.8:1 舒适对比 |`
+            }
+          ]
+        },
+        {
+          id: 's-3',
+          title: '菜单栏番茄钟白噪音灵感',
+          category: 'idea',
+          color: '#F59E0B',
+          updatedAt: '3 天前',
+          messages: [
+            { role: 'user', content: '这个小工具最出彩的交互细节应该是什么？' },
+            {
+              role: 'assistant',
+              model: 'deepseek-chat',
+              effortLabel: '关闭',
+              content: `倒计时最后 **6 秒** 让背景雨声平滑渐弱，随后轻敲一声木鱼——不打断心流，又温柔提醒起身休息。`
+            }
+          ]
+        }
+      ]
+    };
+
+    // DOM refs
+    const elStage = document.getElementById('stage');
+    const elAnchor = document.getElementById('vessel-anchor');
+    const elVessel = document.getElementById('vessel');
+    const elCavity = document.getElementById('upper-cavity');
+    const elBeam = document.getElementById('stream-beam');
+    const elMountedStrip = document.getElementById('mounted-strip');
+    const elLeftSlot = document.getElementById('left-session-slot');
+    const elInput = document.getElementById('input-box');
+    const elBtnModel = document.getElementById('btn-model');
+    const elModelShort = document.getElementById('model-name-short');
+    const elEffortBars = document.getElementById('model-effort-bars');
+    const elFoldSlot = document.getElementById('fold-slot');
+    const elBtnFold = document.getElementById('btn-fold');
+    const elFoldIcon = document.getElementById('fold-icon');
+    const elSendSlot = document.getElementById('send-slot');
+    const elBtnSend = document.getElementById('btn-send');
+    const elBtnClose = document.getElementById('btn-close');
+    const elDemoSummon = document.getElementById('demo-summon');
+    const elToastRoot = document.getElementById('toast-root');
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+    const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+    function getSession() {
+      return state.activeSessionId ? state.savedSessions.find(s => s.id === state.activeSessionId) : null;
+    }
+    function getMessages() {
+      const s = getSession();
+      return s ? s.messages : state.tempMessages;
+    }
+    function getModelObj() {
+      return THIRD_PARTY_MODELS.find(m => m.id === state.selectedModelId) || THIRD_PARTY_MODELS[0];
+    }
+    function getEffortObj() {
+      return THINKING_LEVELS.find(l => l.id === state.thinkingEffort) || THINKING_LEVELS[2];
+    }
+    function shortModelDisplay(id) {
+      if (id.includes('claude-sonnet-4')) return 'claude-sonnet-4';
+      return id;
+    }
+
+    function toast(text, undoAction = null) {
+      elToastRoot.innerHTML = `
+        <div class="toast-pill">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span>${esc(text)}</span>
+          ${undoAction ? `<button id="toast-undo-btn" type="button" class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold text-white cursor-pointer" style="background:#7C3AED;">撤销</button>` : ''}
+        </div>`;
+      if (undoAction) {
+        document.getElementById('toast-undo-btn')?.addEventListener('click', () => {
+          undoAction();
+          elToastRoot.innerHTML = '';
+        });
+      }
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { elToastRoot.innerHTML = ''; }, undoAction ? 5000 : 2500);
+    }
+
+    function highlightCode(raw) {
+      let s = esc(raw);
+      s = s.replace(/(\/\/[^\n]*)/g, '<span class="tok-com">$1</span>');
+      s = s.replace(/(&quot;[^&]*?&quot;)/g, '<span class="tok-str">$1</span>');
+      s = s.replace(/\b(let|var|func|struct|class|return|import|const|async|await|if|else|for|in|true|false)\b/g, '<span class="tok-kw">$1</span>');
+      s = s.replace(/\b(Animation|AngularGradient|SwiftUI|NSPanel|Color|String|Double|Int)\b/g, '<span class="tok-type">$1</span>');
+      s = s.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
+      return s;
+    }
+
+    function renderMarkdown(raw, streaming) {
+      const lines = raw.split('\n');
+      let out = '', i = 0, ul = false, ol = false;
+      const closeLists = () => {
+        if (ul) { out += '</ul>'; ul = false; }
+        if (ol) { out += '</ol>'; ol = false; }
+      };
+      const inline = t => {
+        let s = esc(t);
+        s = s.replace(/`([^`]+)`/g, '<code class="ic">$1</code>');
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        return s;
+      };
+      while (i < lines.length) {
+        const trim = lines[i].trim();
+        if (trim.startsWith('```')) {
+          closeLists();
+          const lang = trim.slice(3).trim() || 'code';
+          const buf = [];
+          i++;
+          while (i < lines.length && !lines[i].trim().startsWith('```')) { buf.push(lines[i]); i++; }
+          if (i < lines.length) i++;
+          const code = buf.join('\n');
+          out += `<div class="code-box"><div class="code-box-head"><span>${esc(lang)}</span><button type="button" class="copy-code cursor-pointer opacity-75 hover:opacity-100" data-code="${encodeURIComponent(code)}">复制代码</button></div><pre><code>${highlightCode(code)}</code></pre></div>`;
+          continue;
+        }
+        if (trim.startsWith('|') && i + 1 < lines.length && lines[i+1].trim().startsWith('|') && lines[i+1].includes('-')) {
+          closeLists();
+          const splitRow = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+          const headers = splitRow(trim);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim().startsWith('|')) { rows.push(splitRow(lines[i])); i++; }
+          out += '<table><thead><tr>' + headers.map(h => `<th>${inline(h)}</th>`).join('') + '</tr></thead><tbody>';
+          for (const r of rows) out += '<tr>' + headers.map((_, k) => `<td>${inline(r[k] || '')}</td>`).join('') + '</tr>';
+          out += '</tbody></table>';
+          continue;
+        }
+        if (!trim) { closeLists(); i++; continue; }
+        if (trim.startsWith('### ')) { closeLists(); out += `<h3>${inline(trim.slice(4))}</h3>`; }
+        else if (trim.startsWith('## ')) { closeLists(); out += `<h3 style="font-size:15px">${inline(trim.slice(3))}</h3>`; }
+        else if (trim.startsWith('> ')) { closeLists(); out += `<blockquote>${inline(trim.slice(2))}</blockquote>`; }
+        else if (trim.startsWith('- ') || trim.startsWith('* ')) {
+          if (ol) { out += '</ol>'; ol = false; }
+          if (!ul) { out += '<ul>'; ul = true; }
+          out += `<li>${inline(trim.slice(2))}</li>`;
+        } else if (/^\d+\.\s+/.test(trim)) {
+          if (ul) { out += '</ul>'; ul = false; }
+          if (!ol) { out += '<ol>'; ol = true; }
+          out += `<li>${inline(trim.replace(/^\d+\.\s+/, ''))}</li>`;
+        } else {
+          closeLists();
+          out += `<p>${inline(trim)}</p>`;
+        }
+        i++;
+      }
+      closeLists();
+      if (streaming) out += `<span class="stream-dot"></span>`;
+      return out;
+    }
+
+    // Protect unsaved temporary chat into 24h recoverable draft buffer on hide/close!
+    function stashTempDraftIfNeeded() {
+      if (state.activeSessionId === null && state.tempMessages.length > 0) {
+        const firstUser = state.tempMessages.find(m => m.role === 'user')?.content || '未命名临时对话';
+        const title = firstUser.length > 20 ? firstUser.slice(0, 20) + '…' : firstUser;
+        state.tempDrafts.unshift({
+          id: 'draft-' + Date.now(),
+          title,
+          savedAt: '刚刚（保留 24h）',
+          messages: [...state.tempMessages]
+        });
+        if (state.tempDrafts.length > 5) state.tempDrafts = state.tempDrafts.slice(0, 5);
+        state.tempMessages = [];
+        return true;
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // Main Render
+    // =========================================================================
+    function render() {
+      elStage.setAttribute('data-theme', state.theme);
+      elAnchor.classList.toggle('is-hidden', !state.visible);
+
+      const session = getSession();
+      const msgs = getMessages();
+      const hasMsgs = msgs.length > 0;
+      const hasText = elInput.value.trim().length > 0;
+      const expanded = state.cavity !== 'none';
+
+      elVessel.classList.toggle('state-focused', state.focused || ['vault', 'model', 'mention', 'slash'].includes(state.cavity));
+      elVessel.classList.toggle('state-streaming', state.isStreaming);
+      elVessel.classList.toggle('state-expanded', expanded);
+      elBeam.classList.toggle('hidden', !state.isStreaming);
+
+      // Mounted @Project / @Doc Chips Strip
+      if (state.mountedIds.length === 0) {
+        elMountedStrip.classList.add('hidden');
+        elMountedStrip.classList.remove('flex');
+        elMountedStrip.innerHTML = '';
+      } else {
+        elMountedStrip.classList.remove('hidden');
+        elMountedStrip.classList.add('flex');
+        elMountedStrip.innerHTML = state.mountedIds.map(id => {
+          const item = MENTIONABLES.find(m => m.id === id);
+          if (!item) return '';
+          return `
+            <span class="mount-chip" style="border-color:${item.color}44; background:${item.color}14;">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${item.color}"></span>
+              <span>@${esc(item.name)}</span>
+              <button type="button" data-unmount="${item.id}" class="opacity-60 hover:opacity-100 cursor-pointer ml-0.5" title="移除关联">✕</button>
+            </span>`;
+        }).join('') + `
+          <span class="text-[10.5px] ml-1" style="color:var(--ink-3);">已装载项目上下文</span>`;
+
+        elMountedStrip.querySelectorAll('[data-unmount]').forEach(b => {
+          b.addEventListener('click', () => {
+            const id = b.getAttribute('data-unmount');
+            state.mountedIds = state.mountedIds.filter(x => x !== id);
+            render();
+            elInput.focus();
+          });
+        });
+      }
+
+      // Left Session Slot (Shows subtle amber dot when recoverable temp drafts are protected!)
+      if (!session) {
+        const hasProtectedDrafts = state.tempDrafts.length > 0;
+        elLeftSlot.innerHTML = `
+          <button id="btn-open-vault" type="button" class="v-btn ${state.cavity === 'vault' ? 'is-active' : ''}"
+                  title="${hasProtectedDrafts ? `历史会话 · 有 ${state.tempDrafts.length} 条可找回的临时草稿 (⌘J)` : '历史会话 (⌘J)'}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path d="M12 8V12L14.5 14.5M3.05 11A9 9 0 1 1 5.6 18.3L3 20L3.7 16.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            ${hasProtectedDrafts ? '<span class="draft-dot"></span>' : ''}
+          </button>`;
+        elInput.placeholder = state.mountedIds.length > 0
+          ? '针对已 @ 挂载的项目提问或下达跟进指令…'
+          : '问点什么，敲 @ 选项目，或 / 指令…';
+      } else {
+        elLeftSlot.innerHTML = `
+          <div class="saved-pill" id="btn-open-vault" title="点击切换其他会话">
+            <span class="w-2 h-2 rounded-full flex-shrink-0" style="background:${session.color}"></span>
+            <span class="truncate">${esc(session.title)}</span>
+            <button id="btn-exit-session" type="button" class="ml-0.5 opacity-60 hover:opacity-100 cursor-pointer" title="退出会话，回到空白临时输入">✕</button>
+          </div>`;
+        elInput.placeholder = `继续聊「${session.title}」… (可敲 @ 附加项目)`;
+      }
+
+      const openVaultBtn = document.getElementById('btn-open-vault');
+      if (openVaultBtn) {
+        openVaultBtn.addEventListener('click', (e) => {
+          if (e.target.id === 'btn-exit-session') return;
+          state.cavity = state.cavity === 'vault' ? (hasMsgs ? 'chat' : 'none') : 'vault';
+          state.kbIndex = 0;
+          render();
+        });
+      }
+      const exitBtn = document.getElementById('btn-exit-session');
+      if (exitBtn) {
+        exitBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          stopStreaming();
+          state.activeSessionId = null;
+          state.cavity = state.tempMessages.length > 0 ? 'chat' : 'none';
+          render();
+          elInput.focus();
+          toast('已回到空白临时输入');
+        });
+      }
+
+      // Model + Effort Trigger Pill
+      const model = getModelObj();
+      const effort = getEffortObj();
+      elBtnModel.classList.toggle('is-open', state.cavity === 'model');
+      elModelShort.textContent = shortModelDisplay(model.id);
+      if (model.supportsThinking) {
+        elEffortBars.style.display = 'inline-flex';
+        elEffortBars.setAttribute('data-lvl', String(effort.lvl));
+        elBtnModel.title = `模型：${model.id} · 思考强度：${effort.label}（⌘M）`;
+      } else {
+        elEffortBars.style.display = 'none';
+        elBtnModel.title = `模型：${model.id}（⌘M 切换）`;
+      }
+
+      // Auto-hide Fold Chevron & Send Arrow when empty/no messages!
+      const showFold = hasMsgs && (state.cavity === 'chat' || state.cavity === 'none');
+      elFoldSlot.classList.toggle('is-collapsed', !showFold);
+      elFoldIcon.style.transform = state.cavity === 'chat' ? 'rotate(180deg)' : 'rotate(0deg)';
+
+      const showSendOrStop = state.isStreaming || hasText;
+      elSendSlot.classList.toggle('is-collapsed', !showSendOrStop);
+      if (state.isStreaming) {
+        elBtnSend.className = 'send-orb is-stop';
+        elBtnSend.title = '停止生成';
+        elBtnSend.innerHTML = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor"/></svg>`;
+      } else {
+        elBtnSend.className = 'send-orb';
+        elBtnSend.title = '发送 (Enter)';
+        elBtnSend.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 12.5V3.5M8 3.5L4 7.5M8 3.5L12 7.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      }
+
+      // Unified Upper Cavity
+      if (state.cavity === 'none') {
+        elCavity.classList.add('hidden');
+        elCavity.innerHTML = '';
+      } else {
+        elCavity.classList.remove('hidden');
+        if (state.cavity === 'mention') renderMentionCavity();
+        else if (state.cavity === 'model') renderModelCavity();
+        else if (state.cavity === 'vault') renderVaultCavity();
+        else if (state.cavity === 'slash') renderSlashCavity();
+        else if (state.cavity === 'chat') renderChatCavity(session, msgs);
+      }
+
+      elDemoSummon.textContent = state.visible ? '⌥ ⇧ A 收起（护草稿）' : '⌥ ⇧ A 呼出空白胶囊';
+    }
+
+    // -------------------------------------------------------------------------
+    // Cavity: `@` Project & Markdown Doc Mention Picker
+    // -------------------------------------------------------------------------
+    function getFilteredMentionables() {
+      const q = state.mentionQuery.trim().toLowerCase();
+      return MENTIONABLES.filter(m => !q || m.name.toLowerCase().includes(q) || m.meta.toLowerCase().includes(q));
+    }
+
+    function renderMentionCavity() {
+      const list = getFilteredMentionables();
+      const projects = list.filter(m => m.kind === 'project');
+      const docs = list.filter(m => m.kind === 'doc');
+
+      let runningIdx = 0;
+      const renderGroup = (label, items) => {
+        if (items.length === 0) return '';
+        return `
+          <div class="px-2 pt-1 pb-0.5 text-[10.5px] font-semibold" style="color:var(--ink-3);">${label}</div>
+          ${items.map(item => {
+            const idx = runningIdx++;
+            const mounted = state.mountedIds.includes(item.id);
+            return `
+              <button type="button" data-mount-id="${item.id}"
+                class="vault-row ${idx === state.kbIndex ? 'kb-focus' : ''} ${mounted ? 'is-current' : ''}">
+                <span class="w-6 h-6 rounded-lg grid place-items-center flex-shrink-0 text-xs"
+                      style="background:${item.color}1F; color:${item.color};">
+                  ${item.kind === 'project' ? '●' : '📄'}
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold truncate">${esc(item.name)}</span>
+                    <span class="text-[10.5px] truncate" style="color:var(--ink-3);">${esc(item.meta)}</span>
+                  </div>
+                  <div class="text-[11px] truncate mt-0.5" style="color:var(--ink-3);">${esc(item.contextSnippet)}</div>
+                </div>
+                <span class="text-[11px] font-semibold flex-shrink-0" style="color:${mounted ? '#7C3AED' : 'var(--ink-3)'};">
+                  ${mounted ? '✓ 已挂载' : 'Enter 挂载'}
+                </span>
+              </button>`;
+          }).join('')}`;
+      };
+
+      elCavity.innerHTML = `
+        <div class="p-2.5" style="border-bottom: 1px solid var(--glass-border);">
+          <div class="flex items-center justify-between px-2 pb-1.5">
+            <span class="text-[11.5px] font-bold" style="color:var(--ink-1);">
+              @ 选择关联项目或文档${state.mentionQuery ? ` · 筛选 “${esc(state.mentionQuery)}”` : ''}
+            </span>
+            <span class="text-[10.5px]" style="color:var(--ink-3);">↑↓ 选择 · Enter 挂载 · Esc 取消</span>
+          </div>
+          <div class="space-y-0.5 max-h-[252px] overflow-y-auto nice-scroll">
+            ${list.length === 0
+              ? `<div class="text-center py-6 text-xs" style="color:var(--ink-3);">未找到匹配的项目或文档</div>`
+              : renderGroup('进行中的项目（装载任务与跟进状态）', projects) + renderGroup('关联 Markdown 文档（L2 局部深读）', docs)
+            }
+          </div>
+        </div>
+      `;
+
+      elCavity.querySelectorAll('[data-mount-id]').forEach(b => {
+        b.addEventListener('click', () => selectMention(b.getAttribute('data-mount-id')));
+      });
+    }
+
+    function selectMention(id) {
+      const item = MENTIONABLES.find(m => m.id === id);
+      if (!item) return;
+
+      if (!state.mountedIds.includes(id)) {
+        state.mountedIds.push(id);
+      }
+
+      // Cleanly strip `@query` from textarea
+      const val = elInput.value;
+      const cursor = elInput.selectionStart ?? val.length;
+      if (state.mentionStartPos >= 0 && state.mentionStartPos <= cursor) {
+        const before = val.slice(0, state.mentionStartPos);
+        const after = val.slice(cursor);
+        elInput.value = before + after;
+        elInput.setSelectionRange(before.length, before.length);
+      }
+      state.mentionQuery = '';
+      state.mentionStartPos = -1;
+      state.cavity = getMessages().length > 0 ? 'chat' : 'none';
+      render();
+      elInput.focus();
+      toast(`已挂载 @${item.name} 上下文`);
+    }
+
+    // -------------------------------------------------------------------------
+    // Cavity: Session Vault + Protected Temporary Drafts Vault (⌘J)
+    // -------------------------------------------------------------------------
+    function renderVaultCavity() {
+      const q = state.vaultQuery.trim().toLowerCase();
+      const list = state.savedSessions.filter(s => {
+        const catOk = state.vaultCategory === 'all' || s.category === state.vaultCategory;
+        const qOk = !q || s.title.toLowerCase().includes(q);
+        return catOk && qOk;
+      });
+
+      const draftsHtml = state.tempDrafts.length > 0 ? `
+        <div class="px-3 py-2" style="border-bottom: 1px solid var(--glass-border); background: rgba(245, 158, 11, 0.07);">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] font-bold" style="color:#D97706;">
+              🛡 已保护的临时草稿（${state.tempDrafts.length} 条 · 收起不会丢失）
+            </span>
+            <span class="text-[10px]" style="color:var(--ink-3);">保留 24 小时</span>
+          </div>
+          <div class="space-y-1">
+            ${state.tempDrafts.map(d => `
+              <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl" style="background:var(--glass-solid); border:1px solid rgba(245,158,11,0.25);">
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold truncate">${esc(d.title)}</div>
+                  <div class="text-[10.5px]" style="color:var(--ink-3);">${d.messages.length} 条消息 · ${d.savedAt}</div>
+                </div>
+                <button type="button" data-resume-draft="${d.id}"
+                  class="px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style="background:rgba(124,58,237,0.13); color:#7C3AED;">继续聊</button>
+                <button type="button" data-save-draft="${d.id}"
+                  class="px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style="background:rgba(245,158,11,0.16); color:#C26709;">存为会话</button>
+                <button type="button" data-drop-draft="${d.id}"
+                  class="text-[11px] px-1 opacity-60 hover:opacity-100 cursor-pointer" style="color:var(--ink-3);" title="手动丢弃草稿">✕</button>
+              </div>`).join('')}
+          </div>
+        </div>` : '';
+
+      elCavity.innerHTML = `
+        <div style="border-bottom: 1px solid var(--glass-border);">
+          ${draftsHtml}
+
+          <div class="flex items-center gap-2 px-3.5 pt-3 pb-2">
+            <div class="flex items-center gap-2 flex-1 px-2.5 py-1.5 rounded-xl"
+                 style="background:var(--glass-sub); border:1px solid var(--glass-border);">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" style="color:var(--ink-3);">
+                <circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M11 11L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <input id="vault-search" type="text" value="${esc(state.vaultQuery)}" placeholder="搜索历史会话…"
+                     class="bg-transparent border-none outline-none text-xs flex-1" style="color:var(--ink-1);"/>
+            </div>
+            <button id="btn-vault-new" type="button"
+                    class="px-2.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                    style="background:rgba(124,58,237,0.13); color:#7C3AED; border:1px solid rgba(124,58,237,0.28);">
+              + 新会话
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between px-3.5 pb-2">
+            <div class="flex items-center gap-1">
+              ${CATEGORIES.map(c => `
+                <button type="button" data-vcat="${c.id}"
+                  class="px-2.5 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer"
+                  style="${state.vaultCategory === c.id ? 'background:rgba(124,58,237,0.15); color:#7C3AED;' : 'color:var(--ink-2);'}">
+                  ${c.label}
+                </button>`).join('')}
+            </div>
+            ${state.activeSessionId ? `<button id="btn-back-temp" type="button" class="text-[11px] font-semibold cursor-pointer" style="color:#D97706;">↩ 回到临时输入</button>` : ''}
+          </div>
+
+          <div class="px-2.5 pb-2.5 space-y-1 max-h-[210px] overflow-y-auto nice-scroll">
+            ${list.length === 0
+              ? `<div class="text-center py-6 text-xs" style="color:var(--ink-3);">没有匹配的历史会话</div>`
+              : list.map(s => {
+                  const isCurr = state.activeSessionId === s.id;
+                  const snippet = (s.messages[s.messages.length - 1]?.content || '空会话').replace(/[#>`*|\n]+/g, ' ').trim().slice(0, 44);
+                  return `
+                    <div data-open-session="${s.id}" class="vault-row ${isCurr ? 'is-current' : ''}">
+                      <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${s.color}"></span>
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-xs font-semibold truncate">${esc(s.title)}</span>
+                          <span class="text-[10.5px] flex-shrink-0" style="color:var(--ink-3);">${s.updatedAt}</span>
+                        </div>
+                        <div class="text-[11px] truncate mt-0.5" style="color:var(--ink-3);">${s.messages.length} 条 · ${esc(snippet)}</div>
+                      </div>
+                      ${isCurr ? `<span class="text-[11px] font-bold text-violet-500 flex-shrink-0">当前</span>` : ''}
+                      <button type="button" data-del-session="${s.id}"
+                        class="row-del-btn w-6 h-6 rounded-full grid place-items-center flex-shrink-0 cursor-pointer"
+                        style="color:var(--ink-3);" title="删除此历史会话（支持 5 秒撤销）">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                          <path d="M3 4.5H13M6 4.5V3.2C6 2.8 6.3 2.5 6.7 2.5H9.3C9.7 2.5 10 2.8 10 3.2V4.5M5 4.5L5.6 12.6C5.6 13.1 6 13.5 6.5 13.5H9.5C10 13.5 10.4 13.1 10.4 12.6L11 4.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>`;
+                }).join('')}
+          </div>
+        </div>
+      `;
+
+      // Draft recovery buttons
+      elCavity.querySelectorAll('[data-resume-draft]').forEach(b => b.addEventListener('click', () => {
+        const id = b.getAttribute('data-resume-draft');
+        const idx = state.tempDrafts.findIndex(d => d.id === id);
+        if (idx >= 0) {
+          const draft = state.tempDrafts.splice(idx, 1)[0];
+          state.activeSessionId = null;
+          state.tempMessages = [...draft.messages];
+          state.cavity = 'chat';
+          render();
+          elInput.focus();
+          toast('已恢复上次临时对话');
+        }
+      }));
+
+      elCavity.querySelectorAll('[data-save-draft]').forEach(b => b.addEventListener('click', () => {
+        const id = b.getAttribute('data-save-draft');
+        const idx = state.tempDrafts.findIndex(d => d.id === id);
+        if (idx >= 0) {
+          const draft = state.tempDrafts.splice(idx, 1)[0];
+          const newId = 's-' + Date.now();
+          state.savedSessions.unshift({
+            id: newId,
+            title: draft.title.replace(/…$/, ''),
+            category: 'idea',
+            color: '#7C3AED',
+            updatedAt: '刚刚',
+            messages: [...draft.messages]
+          });
+          state.activeSessionId = newId;
+          state.cavity = 'chat';
+          render();
+          toast(`草稿已转为正式会话「${draft.title}」`);
+        }
+      }));
+
+      elCavity.querySelectorAll('[data-drop-draft]').forEach(b => b.addEventListener('click', () => {
+        const id = b.getAttribute('data-drop-draft');
+        const idx = state.tempDrafts.findIndex(d => d.id === id);
+        if (idx >= 0) {
+          const removed = state.tempDrafts.splice(idx, 1)[0];
+          render();
+          toast('已丢弃该条临时草稿', () => {
+            state.tempDrafts.unshift(removed);
+            render();
+          });
+        }
+      }));
+
+      const searchEl = document.getElementById('vault-search');
+      if (searchEl) {
+        searchEl.addEventListener('input', e => {
+          state.vaultQuery = e.target.value;
+          renderVaultCavity();
+          const rf = document.getElementById('vault-search');
+          if (rf) { rf.focus(); rf.setSelectionRange(rf.value.length, rf.value.length); }
+        });
+      }
+      elCavity.querySelectorAll('[data-vcat]').forEach(b => b.addEventListener('click', () => {
+        state.vaultCategory = b.getAttribute('data-vcat');
+        renderVaultCavity();
+      }));
+      elCavity.querySelectorAll('[data-open-session]').forEach(b => b.addEventListener('click', (e) => {
+        if (e.target.closest('[data-del-session]')) return;
+        openSession(b.getAttribute('data-open-session'));
+      }));
+      elCavity.querySelectorAll('[data-del-session]').forEach(b => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteSavedSession(b.getAttribute('data-del-session'));
+      }));
+      const newBtn = document.getElementById('btn-vault-new');
+      if (newBtn) newBtn.addEventListener('click', createBlankSession);
+      const backTemp = document.getElementById('btn-back-temp');
+      if (backTemp) backTemp.addEventListener('click', () => {
+        state.activeSessionId = null;
+        state.cavity = state.tempMessages.length ? 'chat' : 'none';
+        render();
+        elInput.focus();
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Cavity: Multi-Model & 4-Level Thinking Intensity Drawer (⌘M)
+    // -------------------------------------------------------------------------
+    function renderModelCavity() {
+      const currModel = getModelObj();
+      const q = state.modelSearchQuery.trim().toLowerCase();
+      const list = THIRD_PARTY_MODELS.filter(m => {
+        const filterOk = state.modelFilter === 'all' || m.supportsThinking;
+        const qOk = !q || m.id.toLowerCase().includes(q) || m.group.toLowerCase().includes(q);
+        return filterOk && qOk;
+      });
+
+      elCavity.innerHTML = `
+        <div style="border-bottom: 1px solid var(--glass-border);">
+          <div class="px-3.5 pt-3 pb-2.5" style="border-bottom: 1px solid var(--glass-border);">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-bold">思考强度</span>
+                <span class="text-[10.5px] px-1.5 py-0.5 rounded-full font-mono"
+                      style="background:var(--glass-sub); color:var(--ink-3);">
+                  ${currModel.supportsThinking ? `reasoning_effort: ${getEffortObj().apiParam}` : '当前模型为极速直出型'}
+                </span>
+              </div>
+              <span class="text-[11px]" style="color:var(--ink-3);">即时生效</span>
+            </div>
+
+            <div class="effort-seg ${currModel.supportsThinking ? '' : 'opacity-55'}">
+              ${THINKING_LEVELS.map(lv => `
+                <button type="button" data-effort="${lv.id}" class="effort-opt ${state.thinkingEffort === lv.id ? 'active' : ''}">
+                  <div class="flex items-center justify-center gap-1.5">
+                    <span class="effort-bars" data-lvl="${lv.lvl}"><i></i><i></i><i></i></span>
+                    <span class="text-xs font-semibold">${lv.label}</span>
+                  </div>
+                  <div class="text-[10px] mt-0.5" style="color:var(--ink-3);">${lv.desc}</div>
+                </button>`).join('')}
+            </div>
+          </div>
+
+          <div class="px-3.5 pt-2.5 pb-2">
+            <div class="flex items-center gap-2 mb-2">
+              <div class="flex items-center gap-2 flex-1 px-2.5 py-1.5 rounded-xl"
+                   style="background:var(--glass-sub); border:1px solid var(--glass-border);">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" style="color:var(--ink-3);">
+                  <circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M11 11L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+                <input id="model-search-input" type="text" value="${esc(state.modelSearchQuery)}"
+                       placeholder="搜索第三方接口已拉取的 ${THIRD_PARTY_MODELS.length} 个模型…"
+                       class="bg-transparent border-none outline-none text-xs flex-1" style="color:var(--ink-1);"/>
+              </div>
+
+              <div class="flex items-center gap-1">
+                <button type="button" data-mfilter="all"
+                  class="px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style="${state.modelFilter === 'all' ? 'background:rgba(124,58,237,0.14); color:#7C3AED;' : 'color:var(--ink-3);'}">全部</button>
+                <button type="button" data-mfilter="thinking"
+                  class="px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style="${state.modelFilter === 'thinking' ? 'background:rgba(124,58,237,0.14); color:#7C3AED;' : 'color:var(--ink-3);'}">支持思考</button>
+              </div>
+            </div>
+
+            <div class="space-y-1 max-h-[200px] overflow-y-auto nice-scroll pb-1">
+              ${list.map(m => {
+                const isCurr = state.selectedModelId === m.id;
+                return `
+                  <button type="button" data-pick-model="${m.id}" class="vault-row ${isCurr ? 'is-current' : ''}">
+                    <span class="w-2 h-2 rounded-full flex-shrink-0" style="background:${isCurr ? '#7C3AED' : 'var(--ink-3)'}; opacity:${isCurr ? 1 : 0.35};"></span>
+                    <div class="min-w-0 flex-1 flex items-center gap-2">
+                      <span class="font-mono text-xs font-semibold truncate">${esc(m.id)}</span>
+                      <span class="text-[10px] px-1.5 py-0.5 rounded-full font-medium flex-shrink-0"
+                            style="background:var(--glass-sub); color:var(--ink-3);">${m.group}</span>
+                      ${m.supportsThinking ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full font-semibold flex-shrink-0" style="background:rgba(124,58,237,0.12); color:#7C3AED;">可调思考</span>` : ''}
+                    </div>
+                    ${isCurr ? `<span class="text-xs font-bold text-violet-500 flex-shrink-0">✓</span>` : `<span class="text-[10.5px] flex-shrink-0" style="color:var(--ink-3);">${m.tag}</span>`}
+                  </button>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      elCavity.querySelectorAll('[data-effort]').forEach(b => b.addEventListener('click', () => {
+        state.thinkingEffort = b.getAttribute('data-effort');
+        const lv = getEffortObj();
+        render();
+        toast(`思考强度：${lv.label} (${lv.apiParam})`);
+      }));
+      elCavity.querySelectorAll('[data-mfilter]').forEach(b => b.addEventListener('click', () => {
+        state.modelFilter = b.getAttribute('data-mfilter');
+        renderModelCavity();
+      }));
+      elCavity.querySelectorAll('[data-pick-model]').forEach(b => b.addEventListener('click', () => {
+        state.selectedModelId = b.getAttribute('data-pick-model');
+        state.cavity = getMessages().length > 0 ? 'chat' : 'none';
+        render();
+        elInput.focus();
+        toast(`已切换模型：${state.selectedModelId}`);
+      }));
+      const searchEl = document.getElementById('model-search-input');
+      if (searchEl) {
+        searchEl.addEventListener('input', e => {
+          state.modelSearchQuery = e.target.value;
+          renderModelCavity();
+          const rf = document.getElementById('model-search-input');
+          if (rf) { rf.focus(); rf.setSelectionRange(rf.value.length, rf.value.length); }
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cavity: Slash Commands (/)
+    // -------------------------------------------------------------------------
+    function renderSlashCavity() {
+      const q = elInput.value.trim().toLowerCase();
+      const items = SLASH_COMMANDS.filter(c => c.cmd.includes(q) || c.title.includes(q.slice(1)));
+      elCavity.innerHTML = `
+        <div class="p-2.5 space-y-1" style="border-bottom: 1px solid var(--glass-border);">
+          <div class="flex items-center justify-between px-2 pb-1">
+            <span class="text-[11px] font-semibold" style="color:var(--ink-3);">快捷指令</span>
+            <span class="text-[10.5px]" style="color:var(--ink-3);">Enter 执行 · Esc 返回</span>
+          </div>
+          ${items.map((c, idx) => `
+            <button type="button" data-run-slash="${c.cmd}" class="vault-row ${idx === state.kbIndex ? 'kb-focus' : ''}">
+              <span class="w-7 h-7 rounded-lg grid place-items-center text-sm flex-shrink-0" style="background:var(--glass-sub);">${c.icon}</span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-xs font-bold text-violet-500">${c.cmd}</span>
+                  <span class="text-xs font-semibold">${c.title}</span>
+                </div>
+                <div class="text-[11px] truncate" style="color:var(--ink-3);">${c.desc}</div>
+              </div>
+            </button>`).join('')}
+        </div>
+      `;
+      elCavity.querySelectorAll('[data-run-slash]').forEach(b => b.addEventListener('click', () => {
+        executeSlash(b.getAttribute('data-run-slash'));
+      }));
+    }
+
+    // -------------------------------------------------------------------------
+    // Cavity: Streaming Markdown Chat
+    // -------------------------------------------------------------------------
+    function renderChatCavity(session, msgs) {
+      const isTemp = !session;
+      const currModel = getModelObj();
+      const currEffort = getEffortObj();
+
+      let headerInner = '';
+      if (state.isRenamingSave) {
+        headerInner = `
+          <div class="flex items-center gap-2 w-full">
+            <input id="save-title-input" type="text" value="${esc(state.saveDraftTitle)}"
+                   placeholder="给这条会话起个名字…"
+                   class="flex-1 bg-transparent text-xs font-semibold outline-none px-2 py-1 rounded-lg"
+                   style="background:var(--glass-sub); border:1px solid rgba(124,58,237,0.38); color:var(--ink-1);"/>
+            <div class="flex items-center gap-1">
+              ${CATEGORIES.filter(c => c.id !== 'all').map(c => `
+                <button type="button" data-save-cat="${c.id}"
+                  class="px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style="${state.saveDraftCat === c.id
+                    ? `background:${c.color}22; color:${c.color}; border:1px solid ${c.color}66;`
+                    : 'color:var(--ink-3); border:1px solid transparent;'}">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background:${c.color}"></span>${c.label}
+                </button>`).join('')}
+            </div>
+            <button id="btn-confirm-save" type="button" class="px-2.5 py-1 rounded-full text-[11px] font-bold text-white cursor-pointer" style="background:#7C3AED;">保存</button>
+            <button id="btn-cancel-save" type="button" class="text-[11px] cursor-pointer px-1" style="color:var(--ink-3);">取消</button>
+          </div>`;
+      } else {
+        headerInner = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-mono text-[11px] font-semibold truncate" style="color:var(--ink-3);">${esc(currModel.id)}</span>
+            ${currModel.supportsThinking && currEffort.lvl > 0 ? `
+              <span class="text-[10px] px-1.5 py-0.5 rounded-full font-semibold"
+                    style="background:rgba(124,58,237,0.12); color:#7C3AED;">思考：${currEffort.label}</span>` : ''}
+            ${state.isStreaming ? `<span class="text-[11px] font-semibold shimmer-label">实时流式输出中…</span>` : ''}
+          </div>
+          <div class="flex items-center gap-2 flex-shrink-0">
+            ${isTemp && !state.isStreaming ? `<button id="btn-start-save" type="button" class="save-pill">✦ 存为会话</button>` : ''}
+            ${isTemp ? `<button id="btn-clear-chat" type="button" class="text-[11px] font-medium cursor-pointer opacity-70 hover:opacity-100" style="color:var(--ink-2);" title="手动清空临时对话（支持 5 秒撤销）">结束并清空</button>` : ''}
+            ${!isTemp && !state.isStreaming ? `<button id="btn-del-active-session" type="button" class="text-[11px] font-medium cursor-pointer opacity-65 hover:opacity-100 hover:text-red-500 transition" style="color:var(--ink-2);" title="删除此会话（支持 5 秒撤销）">删除会话</button>` : ''}
+          </div>`;
+      }
+
+      const bubblesHtml = msgs.map((m, idx) => {
+        if (m.role === 'user') {
+          const mentionTags = (m.mentions && m.mentions.length)
+            ? `<div class="flex flex-wrap justify-end gap-1 mb-1">${m.mentions.map(name => `<span class="text-[10px] px-1.5 py-0.5 rounded-full font-semibold" style="background:rgba(124,58,237,0.14); color:#7C3AED;">@${esc(name)}</span>`).join('')}</div>`
+            : '';
+          return `
+            <div class="flex flex-col items-end">
+              ${mentionTags}
+              <div class="px-3.5 py-2 rounded-2xl text-[13px] max-w-[82%] leading-relaxed" style="background:var(--user-bg); color:var(--user-fg);">${esc(m.content)}</div>
+            </div>`;
+        }
+        const reasoningHtml = m.reasoning ? `
+          <details class="mb-2.5 rounded-xl px-3 py-2 text-xs" style="background:rgba(124,58,237,0.08); border:1px solid rgba(124,58,237,0.18);" ${m.isStreaming && !m.content ? 'open' : ''}>
+            <summary class="cursor-pointer font-semibold select-none ${m.isStreaming && !m.content ? 'shimmer-label' : ''}" style="color:#7C3AED;">
+              ${m.isStreaming && !m.content ? `深度思考中（${m.effortLabel || '均衡'}）…` : `思考过程 · ${m.effortLabel || '均衡'}（${m.thinkingSec || '1.4s'} · ${m.reasoning.length} 字）`}
+            </summary>
+            <div class="mt-1.5 leading-relaxed whitespace-pre-wrap" style="color:var(--ink-2);">${esc(m.reasoning)}</div>
+          </details>` : '';
+
+        return `
+          <div class="rounded-2xl px-3.5 py-3" style="background:var(--ai-bg); border:1px solid var(--glass-border);">
+            ${reasoningHtml}
+            <div class="md-prose">${renderMarkdown(m.content, m.isStreaming)}</div>
+            ${!m.isStreaming ? `
+              <div class="flex items-center justify-between mt-2 pt-1.5" style="border-top:1px solid var(--glass-border);">
+                <span class="font-mono text-[10px]" style="color:var(--ink-3);">${esc(m.model || currModel.id)}</span>
+                <button type="button" class="copy-md-btn text-[11px] font-medium cursor-pointer opacity-65 hover:opacity-100" data-idx="${idx}" style="color:var(--ink-2);">复制 Markdown</button>
+              </div>` : ''}
+          </div>`;
+      }).join('');
+
+      elCavity.innerHTML = `
+        <div style="border-bottom: 1px solid var(--glass-border);">
+          <div class="flex items-center justify-between gap-2 px-4 py-2" style="border-bottom:1px solid var(--glass-border); background:var(--glass-sub);">
+            ${headerInner}
+          </div>
+          <div id="chat-scroll-box" class="nice-scroll overflow-y-auto px-4 py-3 space-y-3" style="max-height: 316px;">
+            ${bubblesHtml}
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btn-start-save')?.addEventListener('click', openInlineSaveForm);
+      document.getElementById('btn-confirm-save')?.addEventListener('click', commitInlineSave);
+      document.getElementById('btn-cancel-save')?.addEventListener('click', () => { state.isRenamingSave = false; render(); });
+
+      const titleInput = document.getElementById('save-title-input');
+      if (titleInput) {
+        titleInput.focus();
+        titleInput.select();
+        titleInput.addEventListener('input', e => { state.saveDraftTitle = e.target.value; });
+        titleInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter') { e.preventDefault(); commitInlineSave(); }
+          if (e.key === 'Escape') { state.isRenamingSave = false; render(); }
+        });
+      }
+      elCavity.querySelectorAll('[data-save-cat]').forEach(b => b.addEventListener('click', () => {
+        state.saveDraftCat = b.getAttribute('data-save-cat');
+        renderChatCavity(session, msgs);
+      }));
+
+      // Explicit Clear with 5-second Undo protection!
+      document.getElementById('btn-clear-chat')?.addEventListener('click', () => {
+        stopStreaming();
+        const snapshot = [...state.tempMessages];
+        state.tempMessages = [];
+        state.isRenamingSave = false;
+        state.cavity = 'none';
+        render();
+        toast('已结束并清空当前临时对话', () => {
+          state.activeSessionId = null;
+          state.tempMessages = snapshot;
+          state.cavity = 'chat';
+          render();
+        });
+      });
+
+      document.getElementById('btn-del-active-session')?.addEventListener('click', () => {
+        if (state.activeSessionId) deleteSavedSession(state.activeSessionId);
+      });
+
+      elCavity.querySelectorAll('.copy-code').forEach(b => b.addEventListener('click', () => {
+        navigator.clipboard?.writeText(decodeURIComponent(b.getAttribute('data-code')));
+        b.textContent = '✓ 已复制';
+        setTimeout(() => { b.textContent = '复制代码'; }, 1300);
+      }));
+
+      elCavity.querySelectorAll('.copy-md-btn').forEach(b => b.addEventListener('click', () => {
+        const m = msgs[Number(b.getAttribute('data-idx'))];
+        if (m) navigator.clipboard?.writeText(m.content);
+        b.textContent = '✓ 已复制';
+        setTimeout(() => { b.textContent = '复制 Markdown'; }, 1300);
+      }));
+
+      const scrollBox = document.getElementById('chat-scroll-box');
+      if (scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
+    }
+
+    // =========================================================================
+    // Actions
+    // =========================================================================
+    function openSession(id) {
+      stopStreaming();
+      state.activeSessionId = id;
+      state.isRenamingSave = false;
+      const s = getSession();
+      state.cavity = s && s.messages.length > 0 ? 'chat' : 'none';
+      render();
+      elInput.focus();
+    }
+
+    function deleteSavedSession(id) {
+      const idx = state.savedSessions.findIndex(s => s.id === id);
+      if (idx < 0) return;
+      stopStreaming();
+      const removed = state.savedSessions.splice(idx, 1)[0];
+      const wasActive = state.activeSessionId === id;
+      if (wasActive) {
+        state.activeSessionId = null;
+        state.cavity = state.cavity === 'vault' ? 'vault' : 'none';
+      }
+      render();
+      toast(`已删除会话「${removed.title}」`, () => {
+        state.savedSessions.splice(Math.min(idx, state.savedSessions.length), 0, removed);
+        if (wasActive) {
+          state.activeSessionId = removed.id;
+          state.cavity = removed.messages.length > 0 ? 'chat' : 'none';
+        }
+        render();
+      });
+    }
+
+    function createBlankSession() {
+      stopStreaming();
+      const cat = state.vaultCategory === 'all' ? 'general' : state.vaultCategory;
+      const catObj = CATEGORIES.find(c => c.id === cat) || CATEGORIES[0];
+      const id = 's-' + Date.now();
+      state.savedSessions.unshift({ id, title: `新会话 ${state.savedSessions.length + 1}`, category: cat, color: catObj.color, updatedAt: '刚刚', messages: [] });
+      state.activeSessionId = id;
+      state.cavity = 'none';
+      render();
+      elInput.focus();
+      toast('已创建新会话');
+    }
+
+    function openInlineSaveForm() {
+      const firstUser = state.tempMessages.find(m => m.role === 'user')?.content || '新会话';
+      state.saveDraftTitle = firstUser.length > 16 ? firstUser.slice(0, 16) : firstUser;
+      state.saveDraftCat = 'project';
+      state.isRenamingSave = true;
+      render();
+    }
+
+    function commitInlineSave() {
+      const title = state.saveDraftTitle.trim() || '未命名会话';
+      const catObj = CATEGORIES.find(c => c.id === state.saveDraftCat) || CATEGORIES[1];
+      const id = 's-' + Date.now();
+      state.savedSessions.unshift({ id, title, category: catObj.id, color: catObj.color, updatedAt: '刚刚', messages: [...state.tempMessages] });
+      state.tempMessages = [];
+      state.activeSessionId = id;
+      state.isRenamingSave = false;
+      state.cavity = 'chat';
+      render();
+      toast(`已存入「${catObj.label}」：${title}`);
+    }
+
+    function executeSlash(cmd) {
+      elInput.value = '';
+      elInput.style.height = 'auto';
+      if (cmd === '/model') { state.cavity = 'model'; render(); return; }
+      if (cmd === '/sessions') { state.cavity = 'vault'; render(); return; }
+      if (cmd === '/save') {
+        if (!state.activeSessionId && state.tempMessages.length > 0) { state.cavity = 'chat'; openInlineSaveForm(); }
+        else { state.cavity = 'none'; render(); toast('请先在临时对话中提问后再存为会话'); }
+        return;
+      }
+      if (cmd === '/idea') { state.cavity = 'none'; elInput.value = '记一条想法：'; render(); elInput.focus(); return; }
+      if (cmd === '/followup') {
+        if (!state.mountedIds.includes('proj-minigame')) state.mountedIds.push('proj-minigame');
+        state.cavity = 'none';
+        startStream('把「注册小程序」改约到下周一上午 9 点');
+      }
+    }
+
+    function hideDockSafely() {
+      stopStreaming();
+      const stashed = stashTempDraftIfNeeded();
+      state.visible = false;
+      state.focused = false;
+      state.cavity = 'none';
+      elInput.blur();
+      render();
+      if (stashed) {
+        toast('已收起浮窗 · 未保存的临时对话已自动保护进「临时草稿箱」');
+      }
+    }
+
+    function toggleSummon() {
+      if (state.visible) {
+        hideDockSafely();
+      } else {
+        // Opens as a 100% clean resting capsule, while protected drafts remain safely inside ⌘J!
+        state.activeSessionId = null;
+        state.cavity = 'none';
+        state.isRenamingSave = false;
+        state.visible = true;
+        setTimeout(() => elInput.focus(), 60);
+        render();
+      }
+    }
+
+    function stopStreaming() {
+      if (state.streamTimer) { clearInterval(state.streamTimer); state.streamTimer = null; }
+      const msgs = getMessages();
+      const last = msgs[msgs.length - 1];
+      if (last && last.isStreaming) last.isStreaming = false;
+      state.isStreaming = false;
+    }
+
+    function startStream(prompt) {
+      stopStreaming();
+      const model = getModelObj();
+      const effort = getEffortObj();
+      const mountedObjs = state.mountedIds.map(id => MENTIONABLES.find(m => m.id === id)).filter(Boolean);
+      const msgs = getMessages();
+
+      msgs.push({
+        role: 'user',
+        content: prompt,
+        mentions: mountedObjs.map(o => o.name)
+      });
+
+      const useReasoning = model.supportsThinking && effort.lvl > 0;
+      const aiMsg = {
+        role: 'assistant',
+        model: model.id,
+        effortLabel: effort.label,
+        thinkingSec: effort.lvl === 3 ? '2.1s' : (effort.lvl === 2 ? '1.2s' : '0.5s'),
+        reasoning: '',
+        content: '',
+        isStreaming: true
+      };
+      msgs.push(aiMsg);
+
+      state.isRenamingSave = false;
+      state.cavity = 'chat';
+      state.isStreaming = true;
+
+      let rFull = '';
+      if (useReasoning) {
+        const ctxNote = mountedObjs.length > 0
+          ? `已装载用户显式 @ 挂载的上下文：${mountedObjs.map(o => `「${o.name}」(${o.contextSnippet})`).join('；')}`
+          : '仅读取 L0 轻索引，无需拉取全库正文。';
+        rFull = `【${effort.label}思考 · ${model.id}】\n1. ${ctxNote}\n2. 结合问题直接输出可执行 Markdown 建议。`;
+      }
+
+      const mountSummary = mountedObjs.length > 0
+        ? `> 已按需读取你 \`@\` 指定的上下文：${mountedObjs.map(o => `**${o.name}**`).join('、')}。\n\n`
+        : `> 提示：你现在点右上角 **✕** 或按 \`⌥ ⇧ A\` 收起浮窗时，这段临时对话会**自动保护进草稿箱**，下次打开历史图标即可一键找回，绝不误丢。\n\n`;
+
+      const cFull = `### 来自 \`${model.id}\` 的回复\n\n${mountSummary}` + (
+        mountedObjs.length > 0
+          ? mountedObjs.map(o => `- **${o.name}**：${o.contextSnippet}`).join('\n') + `\n\n需要我直接把下一步拆成任务卡，还是改约待跟进日期？`
+          : `1. **收起不丢失**：按 \`⌥ ⇧ A\` 收起后再呼出，依然给你干净的空白胶囊，但左侧历史图标会亮起一枚小暖点保护你的临时草稿。\n2. **手动清空可撤销**：只有主动点「结束并清空」才会清屏，并附带 5 秒撤销条。`
+      );
+
+      render();
+
+      let rIdx = 0, cIdx = 0;
+      state.streamTimer = setInterval(() => {
+        if (rIdx < rFull.length) {
+          rIdx = Math.min(rFull.length, rIdx + 5);
+          aiMsg.reasoning = rFull.slice(0, rIdx);
+          renderChatCavity(getSession(), msgs);
+          return;
+        }
+        if (cIdx < cFull.length) {
+          cIdx = Math.min(cFull.length, cIdx + 7);
+          aiMsg.content = cFull.slice(0, cIdx);
+          renderChatCavity(getSession(), msgs);
+          return;
+        }
+        stopStreaming();
+        render();
+      }, 24);
+    }
+
+    function sendCurrentInput() {
+      const val = elInput.value.trim();
+      if (!val || state.isStreaming) return;
+      if (val.startsWith('/')) {
+        const hit = SLASH_COMMANDS.find(c => c.cmd === val.toLowerCase());
+        if (hit) { executeSlash(hit.cmd); return; }
+      }
+      elInput.value = '';
+      elInput.style.height = 'auto';
+      startStream(val);
+    }
+
+    // =========================================================================
+    // Events
+    // =========================================================================
+    elVessel.addEventListener('mousemove', e => {
+      const r = elVessel.getBoundingClientRect();
+      elVessel.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      elVessel.style.setProperty('--my', `${e.clientY - r.top}px`);
+    });
+
+    document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.theme = btn.getAttribute('data-theme-btn');
+        render();
+      });
+    });
+
+    document.getElementById('demo-at').addEventListener('click', () => {
+      state.visible = true;
+      elInput.value = '@';
+      state.mentionStartPos = 0;
+      state.mentionQuery = '';
+      state.cavity = 'mention';
+      state.kbIndex = 0;
+      render();
+      elInput.focus();
+      elInput.setSelectionRange(1, 1);
+    });
+
+    document.getElementById('demo-models').addEventListener('click', () => {
+      state.visible = true;
+      state.cavity = state.cavity === 'model' ? (getMessages().length ? 'chat' : 'none') : 'model';
+      render();
+    });
+
+    document.getElementById('demo-draft-protect').addEventListener('click', () => {
+      state.visible = true;
+      state.activeSessionId = null;
+      if (state.tempMessages.length === 0) {
+        state.tempMessages = [
+          { role: 'user', content: '帮我梳理一下下周上线的检查项' },
+          { role: 'assistant', model: state.selectedModelId, content: '已整理好 3 项关键检查清单。现在你可以试着点右上角 **✕** 收起浮窗，再呼出并点左侧带暖色小圆点的历史图标找回这段临时对话！' }
+        ];
+      }
+      // Simulate closing then reopening cleanly to showcase draft protection!
+      stashTempDraftIfNeeded();
+      state.cavity = 'vault';
+      render();
+      toast('已模拟“误关临时聊天”：草稿已自动受保护并展示在顶部');
+    });
+
+    elDemoSummon.addEventListener('click', toggleSummon);
+
+    elBtnModel.addEventListener('click', () => {
+      state.cavity = state.cavity === 'model' ? (getMessages().length ? 'chat' : 'none') : 'model';
+      render();
+    });
+
+    elBtnFold.addEventListener('click', () => {
+      state.cavity = state.cavity === 'chat' ? 'none' : 'chat';
+      render();
+    });
+
+    elBtnSend.addEventListener('click', () => {
+      if (state.isStreaming) { stopStreaming(); render(); }
+      else sendCurrentInput();
+    });
+
+    elBtnClose.addEventListener('click', hideDockSafely);
+
+    elInput.addEventListener('focus', () => { state.focused = true; render(); });
+    elInput.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (!elVessel.contains(document.activeElement)) { state.focused = false; render(); }
+      }, 120);
+    });
+
+    elInput.addEventListener('input', () => {
+      elInput.style.height = 'auto';
+      elInput.style.height = Math.min(92, elInput.scrollHeight) + 'px';
+      const val = elInput.value;
+      const cursor = elInput.selectionStart ?? val.length;
+
+      // Detect `@query` at current cursor position!
+      const textUpToCursor = val.slice(0, cursor);
+      const atMatch = textUpToCursor.match(/(?:^|\s)@([^\s@]*)$/);
+      if (atMatch) {
+        state.mentionQuery = atMatch[1];
+        state.mentionStartPos = textUpToCursor.lastIndexOf('@');
+        state.cavity = 'mention';
+        state.kbIndex = 0;
+        render();
+        return;
+      } else if (state.cavity === 'mention') {
+        state.mentionQuery = '';
+        state.mentionStartPos = -1;
+        state.cavity = getMessages().length > 0 ? 'chat' : 'none';
+        render();
+        return;
+      }
+
+      if (val.startsWith('/') && !val.includes(' ')) {
+        state.cavity = 'slash';
+        state.kbIndex = 0;
+        render();
+      } else if (state.cavity === 'slash') {
+        state.cavity = getMessages().length > 0 ? 'chat' : 'none';
+        render();
+      } else {
+        elSendSlot.classList.toggle('is-collapsed', !state.isStreaming && val.trim().length === 0);
+      }
+    });
+
+    elInput.addEventListener('keydown', e => {
+      if (state.cavity === 'mention') {
+        const items = getFilteredMentionables();
+        if (e.key === 'ArrowDown') { e.preventDefault(); state.kbIndex = (state.kbIndex + 1) % Math.max(1, items.length); renderMentionCavity(); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); state.kbIndex = (state.kbIndex - 1 + items.length) % Math.max(1, items.length); renderMentionCavity(); return; }
+        if ((e.key === 'Enter' || e.key === 'Tab') && items[state.kbIndex]) { e.preventDefault(); selectMention(items[state.kbIndex].id); return; }
+      }
+      if (state.cavity === 'slash') {
+        const items = SLASH_COMMANDS.filter(c => c.cmd.includes(elInput.value.trim().toLowerCase()));
+        if (e.key === 'ArrowDown') { e.preventDefault(); state.kbIndex = (state.kbIndex + 1) % Math.max(1, items.length); renderSlashCavity(); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); state.kbIndex = (state.kbIndex - 1 + items.length) % Math.max(1, items.length); renderSlashCavity(); return; }
+        if (e.key === 'Enter' && items[state.kbIndex]) { e.preventDefault(); executeSlash(items[state.kbIndex].cmd); return; }
+      }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrentInput(); }
+      else if (e.key === 'Escape') {
+        if (['vault', 'model', 'mention', 'slash'].includes(state.cavity)) {
+          state.cavity = getMessages().length > 0 ? 'chat' : 'none';
+          if (elInput.value.startsWith('/')) elInput.value = '';
+          render();
+        } else {
+          hideDockSafely();
+        }
+      }
+    });
+
+    window.addEventListener('keydown', e => {
+      if (e.altKey && e.shiftKey && (e.code === 'KeyA' || e.key.toLowerCase() === 'a')) {
+        e.preventDefault();
+        toggleSummon();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && state.visible) {
+        e.preventDefault();
+        state.cavity = state.cavity === 'vault' ? (getMessages().length ? 'chat' : 'none') : 'vault';
+        render();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'm' && state.visible) {
+        e.preventDefault();
+        state.cavity = state.cavity === 'model' ? (getMessages().length ? 'chat' : 'none') : 'model';
+        render();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

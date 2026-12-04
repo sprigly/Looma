@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift Package Manager / Xcode
+.build/
+.swiftpm/
+Packages/
+Package.resolved
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+DerivedData/
+
+# Build & Packaging Outputs
+build/
+*.dmg
+*.app/
+*.dSYM/
+
+# Local secrets & runtime data (never commit)
+.secrets.json
+backup-recovery-keys.json
+*.looma.enc
+.env
+.env.*
