@@ -31,7 +31,7 @@
 | **开发语言与工具链** | SwiftPM (`swift-tools-version: 6.0`)，target 编译语言模式 `.swiftLanguageMode(.v5)` |
 | **最低部署目标** | macOS 14.0+ (`platforms: [.macOS(.v14)]`) |
 | **系统框架（零第三方依赖）** | `SwiftUI`、`AppKit`、`Carbon`、`ScreenCaptureKit`、`AVFoundation`、`CoreMedia`、`Combine`、`CryptoKit`、`Security`、`UserNotifications`、`Foundation`、`CoreGraphics`、`UniformTypeIdentifiers` |
-| **SwiftPM Target 结构** | `LoomaCore`（核心库）+ `Looma`（可执行入口 `Sources/LoomaMain`）+ `LoomaTests`（78 项 Swift Testing 安全与回归测试） |
+| **SwiftPM Target 结构** | `LoomaCore`（核心库）+ `Looma`（可执行入口 `Sources/LoomaMain`）+ `LoomaTests`（81 项 Swift Testing 安全与回归测试） |
 | **Bundle 标识与产物** | `CFBundleIdentifier: com.looma.macos` · 可执行文件 `Looma` · 应用名 `拾光 · Looma.app` |
 
 ---

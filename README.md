@@ -14,12 +14,17 @@
 
 **中文** | [English](README_EN.md)
 
+<br />
+
+<img src="docs/images/01-dashboard-light.png" alt="拾光 · Looma 浅色仪表盘主界面" width="920" />
+
 </div>
 
 ---
 
 ## 目录
 
+- [界面预览](#界面预览)
 - [一、我们解决什么痛点？](#一我们解决什么痛点)
 - [二、核心优势：为什么选择 拾光 · Looma？](#二核心优势为什么选择-拾光--looma)
 - [三、快速安装与构建](#三快速安装与构建)
@@ -32,10 +37,55 @@
   - [4.6 原生采集工具箱与社区扩展体系](#46-原生采集工具箱与社区扩展体系)
   - [4.7 端到端加密云备份与无损恢复](#47-端到端加密云备份与无损恢复)
   - [4.8 GitHub 版本检测与一键更新](#48-github-版本检测与一键更新)
-- [五、本地分片存储与安全隐私设计](#五本地分片存储与安全隐私设计)
+- [五、系统架构、本地分片存储与安全隐私设计](#五系统架构本地分片存储与安全隐私设计)
 - [六、快捷键速查表](#六快捷键速查表)
 - [七、常见问题（FAQ）](#七常见问题faq)
 - [八、开发者文档与开源协议](#八开发者文档与开源协议)
+
+---
+
+## 界面预览
+
+> 以下全部为原生 macOS 2x Retina 实机离屏渲染截图（演示数据）：
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/02-project-board-ai-dock.png" alt="项目看板与液态玻璃全局 AI 副驾" /><br />
+      <sub><b>项目看板 + 「下次从这里继续」+ 液态玻璃全局 AI 副驾</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/03-documents-markdown.png" alt="Markdown 沉浸杂志文档库与自动同步项目文档" /><br />
+      <sub><b>Markdown 杂志文档库 + 自动同步项目文档 + 悬浮大纲</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/04-ideas-inbox.png" alt="想法库与结构化详情抽屉" /><br />
+      <sub><b>想法库 · 结构化灵感卡片、标签筛选与一键转项目</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/05-dashboard-dark.png" alt="墨韵深色模式仪表盘" /><br />
+      <sub><b>低眩光墨韵深色模式 · 夜间专注写作与推进</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/06-cloud-backup.png" alt="端到端加密云备份与快照时间线" /><br />
+      <sub><b>云端备份与版本守护 · 本机免密加密 + 快照差异恢复</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/07-dock-effects-studio.png" alt="液态毛玻璃浮窗特效实时预览工作室" /><br />
+      <sub><b>浮窗与特效工作室 · 4 种毛玻璃材质与 5 套极光主题</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/images/08-screenshot-annotation.png" alt="原生原地锁定截图与标注浮层" width="760" /><br />
+      <sub><b>内置原生采集套件 · 原地锁定框选标注、马赛克、贴图与一键「问 AI」</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -73,7 +123,7 @@
 5. **纯本地自动项目文档（零 Token 成本）**
    - 无需消耗任何 AI 额度，系统自动为每个项目实时维护结构化总览文档（项目摘要、完成进度、按列任务、实质备注提取、按天时间线、自动健康检查），同时原样保留你在 `## 我的笔记` 下的所有手写内容。
 6. **高扩展性与开源透明**
-   - 支持跨语言外部本地扩展（Python / Shell / Node.js / Swift 均可，只需一个 `manifest.json`）及外部 **MCP（stdio / Streamable HTTP）** 服务接入；附带 **80 项自动化回归测试**，每次发版均可本地一键复验。
+   - 支持跨语言外部本地扩展（Python / Shell / Node.js / Swift 均可，只需一个 `manifest.json`）及外部 **MCP（stdio / Streamable HTTP）** 服务接入；附带 **81 项自动化回归测试**，每次发版均可本地一键复验。
 
 ---
 
@@ -96,7 +146,7 @@
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. 运行全部自动化测试（80 项 Swift Testing 安全与回归测试）
+# 2. 运行全部自动化测试（81 项 Swift Testing 安全与回归测试）
 swift test
 
 # 3. 编译 Release 原生应用（输出至 build/拾光 · Looma.app）
@@ -159,7 +209,31 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 
 ---
 
-## 五、本地分片存储与安全隐私设计
+## 五、系统架构、本地分片存储与安全隐私设计
+
+### 系统架构总览
+
+```mermaid
+flowchart TD
+    Entry["LoomaApp + AppDelegate"] --> MainWin["MainShellView（主窗口 · 仪表盘/看板/文档/想法）"]
+    Entry --> Hotkey["GlobalHotkeyManager（Carbon 全局热键）"]
+    Entry --> Overlay["GlobalOverlayController（非激活浮窗）"]
+    Entry --> Updater["AppUpdateManager（GitHub Releases 一键重启更新）"]
+
+    Hotkey -->|"⌥⇧A / ⌥⇧N / ⌥⇧S / ⌥⇧R"| Overlay
+    Overlay --> AIDock["液态玻璃 AI 副驾浮窗"]
+    Overlay --> Capture["全局快记 / 原地标注截图 / 教程录屏"]
+
+    MainWin <--> Store["AppStore.shared（单向状态 + 原子撤销事务）"]
+    AIDock <--> Store
+    AIDock <--> AI["AIEngine.shared（三协议流式 + 原生联网搜索 + MCP）"]
+
+    Store -->|"串行队列 + 损坏只读保护"| Disk["本地分片存储 v2（~/Documents/Looma/）"]
+    Store -->|"AES-256-GCM + blobs/ 去重"| Cloud["iCloud / WebDAV / Cloudflare R2 / S3"]
+    AI -->|"OpenAI / Anthropic / Gemini / Ollama"| LLM["云端或本地大模型"]
+```
+
+### 本地分片存储目录
 
 拾光采用 **分片存储 v2 架构**（默认目录 `~/Documents/Looma/`，可在设置中安全迁移至任意空白目录）：
 

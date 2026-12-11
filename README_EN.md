@@ -14,12 +14,17 @@ A **100% native macOS**, **zero-dependency**, **local-first** workspace combinin
 
 [中文](README.md) | **English**
 
+<br />
+
+<img src="docs/images/01-dashboard-light.png" alt="Looma Light Paper Dashboard" width="920" />
+
 </div>
 
 ---
 
 ## Table of Contents
 
+- [Screenshots](#screenshots)
 - [1. Problems Looma Solves](#1-problems-looma-solves)
 - [2. Why Looma? Key Advantages](#2-why-looma-key-advantages)
 - [3. Installation & Building from Source](#3-installation--building-from-source)
@@ -32,10 +37,55 @@ A **100% native macOS**, **zero-dependency**, **local-first** workspace combinin
   - [4.6 Built-In Capture Suite & Open Extensions](#46-built-in-capture-suite--open-extensions)
   - [4.7 End-to-End Encrypted Cloud Backups](#47-end-to-end-encrypted-cloud-backups)
   - [4.8 GitHub Release Update Checker](#48-github-release-update-checker)
-- [5. Local-First Storage & Privacy Architecture](#5-local-first-storage--privacy-architecture)
+- [5. Architecture, Local-First Storage & Privacy](#5-architecture-local-first-storage--privacy)
 - [6. Keyboard Shortcuts](#6-keyboard-shortcuts)
 - [7. FAQ](#7-faq)
 - [8. Developer Docs & License](#8-developer-docs--license)
+
+---
+
+## Screenshots
+
+> Native 2x Retina macOS screenshots rendered with synthetic demo data:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/02-project-board-ai-dock.png" alt="Project Board and Liquid Glass AI Copilot" /><br />
+      <sub><b>Project Kanban + "Resume From Here" + Liquid Glass AI Copilot</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/03-documents-markdown.png" alt="Editorial Markdown Document Library" /><br />
+      <sub><b>Editorial Markdown Library + Auto-Synced Project Docs + Outline</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/04-ideas-inbox.png" alt="Idea Inbox and Detail Drawer" /><br />
+      <sub><b>Idea Inbox · Tags, Rich Notes & One-Click Convert to Project</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/05-dashboard-dark.png" alt="Ink Dark Mode Dashboard" /><br />
+      <sub><b>Low-Glare Ink Dark Mode · Calm Late-Night Focus</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/06-cloud-backup.png" alt="End-to-End Encrypted Cloud Backup" /><br />
+      <sub><b>Encrypted Cloud Backups · Passwordless Local Key & Snapshot Diffs</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/07-dock-effects-studio.png" alt="Liquid Glass Dock Effects Studio" /><br />
+      <sub><b>Floating Dock Effects Studio · 4 Glass Materials & 5 Aurora Themes</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/images/08-screenshot-annotation.png" alt="Native In-Place Screenshot Annotation Overlay" width="760" /><br />
+      <sub><b>Built-In Capture Suite · In-Place Locked Screenshot Annotation, Mosaic, Pin & Ask AI</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -73,7 +123,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 5. **Zero-Cost Auto-Synced Project Documentation**
    - A fast, deterministic local engine keeps a clean Markdown overview document in sync with each project's status, tasks, substantive remarks, timelines, and health checks—consuming zero AI quota.
 6. **Extensible & Auditable**
-   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **80 automated Swift Testing regression tests**.
+   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **81 automated Swift Testing regression tests**.
 
 ---
 
@@ -96,7 +146,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. Run the full automated safety & regression test suite (80 Swift Testing cases)
+# 2. Run the full automated safety & regression test suite (81 Swift Testing cases)
 swift test
 
 # 3. Build the Release .app bundle (outputs build/拾光 · Looma.app)
@@ -158,7 +208,31 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 
 ---
 
-## 5. Local-First Storage & Privacy Architecture
+## 5. Architecture, Local-First Storage & Privacy
+
+### System Architecture
+
+```mermaid
+flowchart TD
+    Entry["LoomaApp + AppDelegate"] --> MainWin["MainShellView (Dashboard / Board / Docs / Ideas)"]
+    Entry --> Hotkey["GlobalHotkeyManager (Carbon Global Hotkeys)"]
+    Entry --> Overlay["GlobalOverlayController (Non-Activating Floating Panels)"]
+    Entry --> Updater["AppUpdateManager (GitHub Releases Restart-to-Update)"]
+
+    Hotkey -->|"⌥⇧A / ⌥⇧N / ⌥⇧S / ⌥⇧R"| Overlay
+    Overlay --> AIDock["Liquid Glass Floating AI Copilot"]
+    Overlay --> Capture["Quick Capture / Annotated Screenshot / Screen Recorder"]
+
+    MainWin <--> Store["AppStore.shared (Single Source of Truth + Atomic Undo)"]
+    AIDock <--> Store
+    AIDock <--> AI["AIEngine.shared (Multi-Protocol Streaming + Native Web Search + MCP)"]
+
+    Store -->|"Serial IO Queue + Read-Only Corruption Lock"| Disk["Sharded Local Storage v2 (~/Documents/Looma/)"]
+    Store -->|"AES-256-GCM + blobs/ Deduplication"| Cloud["iCloud / WebDAV / Cloudflare R2 / S3"]
+    AI -->|"OpenAI / Anthropic / Gemini / Ollama"| LLM["Cloud or Local LLMs"]
+```
+
+### Sharded Local Storage Layout
 
 ```text
 ~/Documents/Looma/

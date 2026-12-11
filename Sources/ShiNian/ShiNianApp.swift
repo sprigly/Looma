@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import WebKit
 
 // MARK: - Native macOS Window Styling & App Entry
 
@@ -118,6 +119,13 @@ public enum LoomaEntryPoint {
             let outputDir = args[idx + 1]
             MainActor.assumeIsolated {
                 PreviewSnapshotExporter.exportAll(to: outputDir)
+            }
+            return
+        }
+        if let idx = args.firstIndex(of: "--render-readme"), idx + 1 < args.count {
+            let outputDir = args[idx + 1]
+            MainActor.assumeIsolated {
+                PreviewSnapshotExporter.exportReadmeShowcase(to: outputDir)
             }
             return
         }
@@ -249,6 +257,7 @@ enum PreviewSnapshotExporter {
         try? FileManager.default.removeItem(at: tempDB)
 
         let store = AppStore(useSeedIfEmpty: true, customStorageURL: tempDB)
+        store.settings.launchSplashStyle = .off
         let ai = AIEngine()
 
         // Seed 2 extra active projects so Dashboard clearly shows:
@@ -609,6 +618,7 @@ enum PreviewSnapshotExporter {
         let emptyRightDir = outDir.appendingPathComponent(".temp_empty_right_ws", isDirectory: true)
         try? FileManager.default.removeItem(at: emptyRightDir)
         let emptyIdeasDocsStore = AppStore(useSeedIfEmpty: true, customStorageURL: emptyRightDir.appendingPathComponent("database.json"))
+        emptyIdeasDocsStore.settings.launchSplashStyle = .off
         emptyIdeasDocsStore.ideas = []
         emptyIdeasDocsStore.documents = []
         emptyIdeasDocsStore.selectedDestination = .dashboard
@@ -620,6 +630,7 @@ enum PreviewSnapshotExporter {
         let fullyEmptyDir = outDir.appendingPathComponent(".temp_fully_empty_ws", isDirectory: true)
         try? FileManager.default.removeItem(at: fullyEmptyDir)
         let fullyEmptyStore = AppStore(useSeedIfEmpty: false, customStorageURL: fullyEmptyDir.appendingPathComponent("database.json"))
+        fullyEmptyStore.settings.launchSplashStyle = .off
         fullyEmptyStore.settings.appearance = .dark
         fullyEmptyStore.selectedDestination = .dashboard
         render(view: MainShellView(previewInlineBottomAI: false).environmentObject(fullyEmptyStore).environmentObject(ai),
@@ -632,7 +643,289 @@ enum PreviewSnapshotExporter {
         print("Exported all visual QA previews to \(dirPath)")
     }
 
-    private static func render<V: View>(view: V, to url: URL, appearance: NSAppearance.Name) {
+    /// Exports curated, publication-ready 2x Retina screenshots for README / GitHub showcase
+    /// using 100% isolated synthetic test data in a temporary workspace (never touches user data).
+    static func exportReadmeShowcase(to dirPath: String) {
+        let _ = NSApplication.shared
+        let outDir = URL(fileURLWithPath: dirPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let isolatedRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("looma-readme-showcase-\(UUID().uuidString)", isDirectory: true)
+        let isolatedWorkspace = isolatedRoot.appendingPathComponent("workspace", isDirectory: true)
+        let isolatedBackup = isolatedRoot.appendingPathComponent("iCloudDrive-LoomaBackup", isDirectory: true)
+        try? FileManager.default.createDirectory(at: isolatedWorkspace, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: isolatedBackup, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: isolatedRoot) }
+
+        let store = AppStore(
+            useSeedIfEmpty: true,
+            customStorageURL: isolatedWorkspace.appendingPathComponent("workspace.json")
+        )
+        store.settings.launchSplashStyle = .off
+        store.settings.autoProjectDocsEnabled = true
+        store.settings.aiWebSearchEnabled = true
+        store.settings.dashboardProjectLimit = 4
+
+        let extra1 = Project(
+            name: "周末播客剪辑工具链",
+            summary: "批量去静音、降噪与自动时间轴字幕工作流",
+            resumeNote: "Whisper 本地模型转写已调通，下一步补齐 FFmpeg 章节导出脚本。",
+            category: "独立开发",
+            color: .teal,
+            icon: "waveform",
+            isPinned: false,
+            createdAt: Date().addingTimeInterval(-86400 * 6)
+        )
+        let extra2 = Project(
+            name: "Mac 菜单栏番茄钟微应用",
+            summary: "极简专注计时、白噪音与每日统计卡片",
+            resumeNote: "刚完成菜单栏弹窗布局，准备拆出第一批 3 个 MVP 任务。",
+            category: "工作",
+            color: .coral,
+            icon: "timer",
+            isPinned: false,
+            createdAt: Date().addingTimeInterval(-86400 * 1)
+        )
+        let extra3 = Project(
+            name: "年度阅读与书摘整理",
+            summary: "系统沉淀今年精读的 12 本产品与设计书摘",
+            resumeNote: "已完成《设计心理学》要点提炼，本周整理《构建第二大脑》。",
+            category: "生活",
+            color: .emerald,
+            icon: "book.closed",
+            isPinned: false,
+            createdAt: Date().addingTimeInterval(-86400 * 10)
+        )
+        store.projects.append(contentsOf: [extra1, extra2, extra3])
+
+        // Rich Markdown guide document so Documents Library showcase looks vivid and authentic
+        let guideDoc = MarkdownDocument(
+            title: "拾光 · Looma 独立开发架构笔记",
+            content: """
+            # 本地优先 macOS 应用设计原则
+
+            > 让工具退居幕后，把心流与数据主权还给创作者。
+
+            ## 1. 为什么坚持原生 SwiftUI + 零依赖？
+
+            - **极速冷启动**：纯系统框架构建，安装包仅约 `7.5 MB`，常驻内存极低
+            - **开放明文分片**：每篇笔记就是标准 `.md` 文件，断网全功能可用
+            - **可逆安全护栏**：所有批量修改与 AI 动作打包进原子事务，支持 `⌘⇧Z` 一键回滚
+
+            ## 2. 本周推进清单
+
+            - [x] 完成分片存储 v2 损坏只读保护
+            - [x] 接入 GitHub Releases 自动版本检测与一键重启更新
+            - [ ] 录制首页产品演示 GIF 与双语文档截图
+
+            ## 3. 核心能力对比
+
+            | 维度 | 传统效率组合 | 拾光 · Looma |
+            | :--- | :--- | :--- |
+            | 数据存储 | 云端私有数据库 | 本地明文分片 + 独立 `.md` |
+            | AI 协作 | 切浏览器复制粘贴 | 跨应用液态玻璃浮窗 + 原子撤销 |
+            | 云端备份 | 依赖付费会员 | iCloud / WebDAV / R2 / S3 端到端加密 |
+            """,
+            createdAt: Date().addingTimeInterval(-86400 * 2),
+            updatedAt: Date().addingTimeInterval(-900)
+        )
+        store.documents.insert(guideDoc, at: 0)
+        if let firstProjIdx = store.projects.firstIndex(where: { !$0.isDeleted && !$0.isArchived }) {
+            if !store.projects[firstProjIdx].linkedDocumentIds.contains(guideDoc.id) {
+                store.projects[firstProjIdx].linkedDocumentIds.append(guideDoc.id)
+            }
+        }
+        store.syncProjectDocuments()
+
+        // Configure isolated local backup directory & write 2 real test snapshots (plaintext so preview shows fast summary!)
+        store.settings.backupProvider = .localFolder
+        store.settings.backupEnabled = true
+        store.settings.localBackupFolderPath = isolatedBackup.path
+        store.settings.backupEncryptionEnabled = false
+        let snap1 = PersistedDatabase(
+            ideas: store.ideas,
+            projects: store.projects,
+            tasks: store.tasks,
+            documents: store.documents,
+            settings: store.settings
+        )
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        if let snapData = try? enc.encode(snap1) {
+            let f1 = isolatedBackup.appendingPathComponent("looma-snapshot-20261211-213000.json")
+            let f2 = isolatedBackup.appendingPathComponent("looma-snapshot-20261212-001500.json")
+            try? snapData.write(to: f1)
+            try? snapData.write(to: f2)
+            store.settings.lastBackupDate = Date().addingTimeInterval(-600)
+            store.settings.hasPendingChanges = false
+        }
+
+        // Seed realistic MCP servers & models
+        let sampleModels = ["deepseek-reasoner", "deepseek-chat", "claude-sonnet-4-20250514", "gpt-4.1", "gemini-2.5-pro"]
+        store.fetchedAIModels = sampleModels
+        store.settings.cachedFetchedModels = sampleModels
+        store.settings.aiModelName = "deepseek-reasoner"
+        store.settings.aiThinkingEffort = .high
+        store.settings.mcpServers = [
+            MCPServerConfig(
+                name: "filesystem",
+                transport: .stdio,
+                command: "npx",
+                args: ["-y", "@modelcontextprotocol/server-filesystem", "~/Documents"],
+                isEnabled: true,
+                cachedTools: [
+                    MCPToolDescriptor(name: "read_file", description: "读取本地文本文件", inputSchemaSummary: "path*:string"),
+                    MCPToolDescriptor(name: "list_directory", description: "列出目录内容", inputSchemaSummary: "path*:string"),
+                    MCPToolDescriptor(name: "search_files", description: "按关键字搜索文件", inputSchemaSummary: "path*:string, pattern*:string")
+                ],
+                lastSyncedAt: Date()
+            ),
+            MCPServerConfig(
+                name: "github",
+                transport: .http,
+                endpointURL: "https://api.githubcopilot.com/mcp/",
+                isEnabled: true,
+                cachedTools: [
+                    MCPToolDescriptor(name: "list_issues", description: "查看仓库 Issue 列表", inputSchemaSummary: "repo*:string"),
+                    MCPToolDescriptor(name: "get_release", description: "读取 Release 发布信息", inputSchemaSummary: "repo*:string")
+                ],
+                lastSyncedAt: Date()
+            )
+        ]
+
+        let ai = AIEngine()
+
+        // Shot 1: Dashboard (Paper Light)
+        store.settings.appearance = .light
+        store.selectedDestination = .dashboard
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("01-dashboard-light.png"),
+            appearance: .aqua
+        )
+
+        // Shot 2: Project Board + Floating Liquid Glass AI Copilot (Light Glass over Project Kanban)
+        store.settings.appearance = .light
+        store.settings.dockGlassMaterial = .liquidGlass
+        store.settings.dockGlassTintOpacity = 0.34
+        store.settings.dockAmbientHalo = true
+        store.settings.dockHaloIntensity = 0.80
+        if let firstProj = store.activeProjects.first {
+            store.selectedDestination = .project(firstProj.id)
+        }
+        ai.panelMode = .quickCommand
+        ai.isDockPresented = true
+        ai.cavity = .none
+        ai.activeSessionId = nil
+        ai.tempMessages = []
+        render(
+            view: MainShellView(previewInlineBottomAI: true).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("02-project-board-ai-dock.png"),
+            appearance: .aqua
+        )
+
+        // Shot 3: Markdown Documents Library (Editorial Reading + Floating Outline + Auto Project Docs)
+        ai.cavity = .none
+        ai.isDockPresented = false
+        store.settings.appearance = .light
+        store.selectedDocumentId = guideDoc.id
+        store.selectedDestination = .documents
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("03-documents-markdown.png"),
+            appearance: .aqua,
+            waitSeconds: 0.9
+        )
+
+        // Shot 4: Ideas Inbox (Light)
+        store.settings.appearance = .light
+        store.selectedIdeaId = store.ideas.first?.id
+        store.selectedDestination = .ideas
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("04-ideas-inbox.png"),
+            appearance: .aqua
+        )
+
+        // Shot 5: Dashboard (Ink Dark Mode)
+        store.settings.appearance = .dark
+        store.selectedDestination = .dashboard
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("05-dashboard-dark.png"),
+            appearance: .darkAqua
+        )
+
+        // Shot 6: Cloud Backup Settings (Light, with snapshots)
+        store.settings.appearance = .light
+        store.selectedDestination = .settings
+        store.selectedSettingsTab = "backup"
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("06-cloud-backup.png"),
+            appearance: .aqua,
+            waitSeconds: 0.6
+        )
+
+        // Shot 7: Settings -> Floating AI Dock Glass & Effects Studio (Light)
+        store.settings.appearance = .light
+        store.settings.isSidebarMoreExpanded = false
+        store.selectedDestination = .settings
+        store.selectedSettingsTab = "dockEffects"
+        render(
+            view: MainShellView(previewInlineBottomAI: false).environmentObject(store).environmentObject(ai),
+            to: outDir.appendingPathComponent("07-dock-effects-studio.png"),
+            appearance: .aqua
+        )
+
+        // Shot 8: In-Place Locked Screenshot & Annotation Overlay (using Dashboard Light shot as backdrop)
+        let dashShotURL = outDir.appendingPathComponent("01-dashboard-light.png")
+        if let sampleNS = NSImage(contentsOf: dashShotURL),
+           let tiff = sampleNS.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let sampleCG = rep.cgImage {
+            let liveSession = LiveCaptureSessionState(
+                fullCGImage: sampleCG,
+                overlaySize: CGSize(width: 1120, height: 700),
+                backingScale: 2.0,
+                initialSelectionRect: CGRect(x: 248, y: 124, width: 616, height: 372),
+                initialLocked: true,
+                initialTool: .rectangle,
+                initialAnnotations: [
+                    ScreenshotAnnotation(kind: .rectangle(start: CGPoint(x: 0.05, y: 0.14), end: CGPoint(x: 0.62, y: 0.56)), color: .crimson, stroke: .medium),
+                    ScreenshotAnnotation(kind: .arrow(start: CGPoint(x: 0.78, y: 0.72), end: CGPoint(x: 0.64, y: 0.54)), color: .amber, stroke: .bold),
+                    ScreenshotAnnotation(kind: .mosaic(start: CGPoint(x: 0.06, y: 0.74), end: CGPoint(x: 0.42, y: 0.88)), color: .ink, stroke: .medium),
+                    ScreenshotAnnotation(kind: .text(origin: CGPoint(x: 0.68, y: 0.72), content: "原地锁定标注"), color: .crimson, stroke: .medium)
+                ]
+            )
+            render(
+                view: LiveScreenCaptureOverlayView(session: liveSession),
+                to: outDir.appendingPathComponent("08-screenshot-annotation.png"),
+                appearance: .aqua
+            )
+        }
+
+        print("Exported 8 README showcase screenshots to \(dirPath)")
+    }
+
+    private static func findWebViews(in view: NSView) -> [WKWebView] {
+        var result: [WKWebView] = []
+        if let web = view as? WKWebView, !web.isHidden, web.bounds.width > 10, web.bounds.height > 10 {
+            result.append(web)
+        }
+        for sub in view.subviews {
+            result.append(contentsOf: findWebViews(in: sub))
+        }
+        return result
+    }
+
+    private static func render<V: View>(
+        view: V,
+        to url: URL,
+        appearance: NSAppearance.Name,
+        waitSeconds: TimeInterval = 0.22
+    ) {
         let size = NSSize(width: 1120, height: 700)
         let framed = view
             .frame(width: size.width, height: size.height)
@@ -655,9 +948,19 @@ enum PreviewSnapshotExporter {
         window.orderBack(nil)
         window.displayIfNeeded()
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.16))
+        RunLoop.current.run(until: Date().addingTimeInterval(waitSeconds))
         hosting.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+
+        // Wait briefly for any embedded WKWebView (Markdown preview / AI chat) to finish layout
+        let webViews = findWebViews(in: hosting)
+        if !webViews.isEmpty {
+            let deadline = Date().addingTimeInterval(1.5)
+            while webViews.contains(where: { $0.isLoading }) && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
 
         let scale: CGFloat = 2.0
         guard let rep = NSBitmapImageRep(
