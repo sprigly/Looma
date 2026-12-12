@@ -31,7 +31,7 @@
 | **开发语言与工具链** | SwiftPM (`swift-tools-version: 6.0`)，target 编译语言模式 `.swiftLanguageMode(.v5)` |
 | **最低部署目标** | macOS 14.0+ (`platforms: [.macOS(.v14)]`) |
 | **系统框架（零第三方依赖）** | `SwiftUI`、`AppKit`、`Carbon`、`ScreenCaptureKit`、`AVFoundation`、`CoreMedia`、`Combine`、`CryptoKit`、`Security`、`UserNotifications`、`Foundation`、`CoreGraphics`、`UniformTypeIdentifiers` |
-| **SwiftPM Target 结构** | `LoomaCore`（核心库）+ `Looma`（可执行入口 `Sources/LoomaMain`）+ `LoomaTests`（81 项 Swift Testing 安全与回归测试） |
+| **SwiftPM Target 结构** | `LoomaCore`（核心库）+ `Looma`（可执行入口 `Sources/LoomaMain`）+ `LoomaTests`（Swift Testing 安全与回归测试） |
 | **Bundle 标识与产物** | `CFBundleIdentifier: com.looma.macos` · 可执行文件 `Looma` · 应用名 `拾光 · Looma.app` |
 
 ---
@@ -82,7 +82,7 @@ Looma/
 │           └── SettingsView.swift                # 6 分页设置中心（含浮窗特效实时工作室与热键录制器）
 └── Tests/
     └── LoomaTests/
-        └── LoomaRegressionTests.swift            # 20 项 Swift Testing 回归测试（持久化/迁移/并发写/撤销/加密/隐私/通知）
+        └── LoomaRegressionTests.swift            # Swift Testing 回归测试（持久化/迁移/并发写/撤销/加密/隐私/通知）
 ```
 
 ---
@@ -146,9 +146,11 @@ flowchart TD
 | `ai_sessions/drafts.json` | `[TempAIDraft]` | 24h 临时对话草稿（加载时按 `-86400s` 自动裁剪过期项，最多留 5 条） |
 | `.secrets.json` | `LocalSecretsVault` | 独立存储 API Key / WebDAV 密码 / 备份密钥，写入后强制 POSIX `0600` |
 
-#### O(1) 串行化写入队列、单调代数防覆写与损坏只读保护
+#### 串行写入、失败重试与损坏只读保护
 
-- **全通道串行化 + `WriteGenerationTracker`**：全部磁盘写入（包括防抖异步 `ioQueue.async` 与立即同步 `ioQueue.sync`）统一经过唯一串行队列 `com.looma.persistence`，并按分片类型维护 4 个受 `NSLock` 保护的单调递增代数（`workspace` / `documents` / `sessions` / `secrets`）。任意立即保存或全量写盘递增代数并在 `ioQueue.sync` 内执行，此前仍在排队的旧异步块检测到代数过期后直接跳过，彻底消除「旧写入覆盖新状态」竞态。
+- **写入顺序**　异步保存和同步保存都经由同一串行队列按提交顺序执行。只有与最新批次匹配的成功回调才能清除待写记录，较早的回调不能覆盖之后的编辑状态。
+- **写入失败**　保留待写的文档、会话、删除记录和草稿。主界面会显示错误并提供重试。退出、更新和恢复前通过 `flushPendingWritesSync()` 检查保存结果。
+- **分片成本**　先写正文，再发布索引，最后清理已删除的分片。全量写入仅清理旧索引中登记且新索引已删除的 ID。若该类索引有 n 项，本批正文和索引共 b 字节，常规批次的时间复杂度为 O(n + b)，额外空间用于索引、待写记录与编码缓冲区。
 - **损坏只读保护模式 (`DiskLoadOutcome`)**：`loadFromDisk()` 严格区分 `.loaded`、`.emptyDirectory` 与 `.corrupted(String)`。只要存在已有的 `workspace.json`、`database.json`、`documents/index.json`、`ai_sessions/index.json`、`drafts.json`、缺失/不可读 `.md` 分片或孤立分片而无法完整解码，立即保留 `.corrupted-<ts>.*` 副本、置 `isStorageWriteLocked = true` 锁定全部写入路径并在主界面展示恢复提示条，**严禁以空数据覆盖原盘**。
 
 #### 完整分片验真、非破坏性迁移与级联删除区分
@@ -167,6 +169,7 @@ flowchart TD
 - `rollbackTransaction(txId)` 对 `ideas`、`projects`（忽略纯 `updatedAt` 抖动）、`tasks`、`documents` 与归一化 `settings` 执行 **3-Way 实体级对比 `(before, after, current)`**：
   - 未被该事务触碰的实体（含该事务之后用户新增/修改的任意独立文档、任务或想法）**100% 保持原样**；
   - 仅撤销该事务实际新增/修改/删除且之后未被再次改动的实体；
+  - 从备份恢复单个会话时，按会话 ID 比较恢复前、恢复后与当前状态，撤销时一并恢复对应附件。普通会话删除会保留附件，直到撤销窗口结束且删除已保存。
   - 若目标实体在事务之后又被用户手动修改，检测为冲突并返回 `.blockedByConflict` 或 `.partialConflict`，保护用户的最新编辑不被旧 AI 消息撤销抹掉。
 
 ---
@@ -175,6 +178,8 @@ flowchart TD
 
 关键文件：`Sources/ShiNian/Services/BackupService.swift`、`Sources/ShiNian/Services/FollowUpNotificationManager.swift`
 
+- **恢复前快照**　先在资料库的 `pre_restore_snapshots` 下保存并校验副本。仅在启用备份且当前目标为本地文件夹时，才将副本同步到该目录。
+- **整库恢复**　`WorkspaceRestoreTransaction` 在暂存区校验后，用 `.looma-restore-pending` 记录替换计划并保留原文件。正式目录复核失败时按逆序回滚。若回滚中断，启动时先重试，无法恢复则进入只读保护。
 - **真实加密与隐私脱敏**：开启端到端加密时强制要求 ≥8 位口令（否则拒绝写入明文），使用纯原生 `CryptoKit` 实现 **RFC 2898 PBKDF2-HMAC-SHA256**（100,000 轮 + 16 字节随机盐）派生 256 位密钥，采用 **AES-256-GCM** 输出 `looma-e2ee-v1` 信封（`.looma.enc`）并在落盘/上传前做自解密闭环验真；导出快照前自动脱敏 `aiCustomHeaders` 中包含 `auth/key/token/secret/cookie/pass/bearer` 的鉴权头。
 - **真实传输与严格状态判定**：本地目录原子写出（`0600` 权限）后回读校验并按 `backupRetentionCount` 清理旧快照；WebDAV 执行真实 Basic Auth `MKCOL` + `PUT`；Cloudflare R2 / S3 兼容执行真实 **AWS Signature Version 4 (`AWS4-HMAC-SHA256`)** 签名 `PUT` 与 `HEAD` 桶鉴权测试。任何失败均保留 `hasPendingChanges = true` 且绝不伪造成功记录。
 - **定时备份与系统通知**：`AppStore.startBackupScheduler()` 按 `backupFrequencyHours`（`6 / 12 / 24` 小时）轮询检查 `isScheduledBackupDue()` 自动执行备份；`FollowUpNotificationManager` 通过原生 `UserNotifications` 请求授权并按任务跟进日期注册 `UNCalendarNotificationTrigger`（非 `.app` 运行环境如 `swift test` 下自动安全降级，并通过 `buildSchedule` 提供纯函数单元测试）。
@@ -229,7 +234,8 @@ flowchart TD
   - `.fullLibraryIndex`：发送活跃项目、今日跟进、未转想法与文档标题轻索引；标准安全模式下不发送归档项目与回收站内容（仅开启全权模式时附带）。
 - 显式 `@` 挂载的 L1/L2 上下文最多附带 20 条任务明细或文档前 3,200 字符；结束或关闭临时对话时自动清空旧挂载列表防止跨会话泄露。
 - `DocumentsView` 通过 `DocumentEditorDraftState` 双向追踪 `syncedDocId` / `lastSyncedTitle` / `lastSyncedContent` 并监听 `activeDoc?.content` 变化，确保 AI `update_document` 追加的正文实时同步入编辑器且绝不被旧草稿覆写。
-- `buildConversationHistoryForAPI` 从最近一条 `isContextDivider` 或最后 12 条已完成消息截取多轮历史。
+- 周报、候选项目、任务操作和确认后的执行都按当前范围过滤。涉及全库的操作需要全库范围。
+- `buildConversationHistoryForAPI` 按消息 ID 将本轮选区和附件提取正文加入请求，历史轮次使用保存的摘要。同名附件分别保留。最近一次上下文分隔符之后的历史按估算 token 预算从新到旧选取，最近两条消息始终保留，因此预算不是请求长度的硬上限。
 
 #### 三协议统一流式引擎 (`streamLLMAPI`)
 
@@ -263,7 +269,8 @@ flowchart TD
 
 ## 5. 构建、图标生成、签名与打包流程
 
-- **版本号单一来源 (`VERSION`)**：项目根目录 [VERSION](../VERSION) 记录当前语义化版本号（当前 `1.4.0`，格式 `v大更新.小更新.小修复`），并由自动化单测强制校验与 `AppVersionInfo.fallbackSemanticVersion` 及 `AppVersionInfo.releaseHistory` 首条记录保持严格一致；`scripts/build_app.sh` 自动注入 `Info.plist`（`CFBundleShortVersionString`），`scripts/package_dmg.sh` 自动生成 `build/拾光 · Looma v<VERSION>.dmg`。
+- **版本与更新记录**　[VERSION](../VERSION) 保存三段式版本号。发版时同步更新 `AppVersionInfo.fallbackSemanticVersion`、`releaseHistory` 首条记录和[更新记录](../CHANGELOG.md)。侧边栏和「设置 → 关于」从应用包的 `CFBundleShortVersionString` 读取版本。
+- **构建号**　`scripts/build_app.sh` 将 `APP_BUILD` 写入 `CFBundleVersion`。更新默认构建号时，同步更新 `AppVersionInfo.fallbackBuildNumber`，用于在应用包外运行的场景。
 - **扩展协议 (`ExtensionManager`)**：完整协议、权限模型、生命周期钩子与跨语言示例请查阅 [扩展开发指南](EXTENSIONS.md)。
 
 ### 1. 应用编译与组装 (`scripts/build_app.sh`)
@@ -273,19 +280,19 @@ flowchart TD
 2. 清理并重建 `build/拾光 · Looma.app/Contents/{MacOS,Resources}`；
 3. 运行内联 Swift + CoreGraphics 脚本动态矢量绘制 10 档（`16px` 至 `1024px`，含 `@2x`）应用图标至临时 `AppIcon.iconset`，随后调用 macOS 内置 `iconutil -c icns` 生成 `Contents/Resources/AppIcon.icns`；
 4. 写入 `Contents/Info.plist`（配置 `LSMinimumSystemVersion = 14.0`、`NSHighResolutionCapable = true`、`NSSupportsAutomaticGraphicsSwitching = true`）；
-5. 执行 `codesign --force --deep --sign -` 临时签名，使其在本地 macOS 稳定运行。
+5. 执行本地临时签名并校验应用包完整性，签名或校验失败时终止构建。
 
 ### 2. DMG 安装包制作 (`scripts/package_dmg.sh`)
 
 执行步骤：
-1. 若 `build/拾光 · Looma.app` 不存在则先自动触发 `build_app.sh`；
+1. 应用包缺失或版本与 `VERSION` 不一致时，先运行 `build_app.sh`。打包前校验版本和签名。若同一版本内修改了源码或构建号，请先重新构建应用包。
 2. 在 `build/.dmg_staging` 拷贝 `.app` 并创建指向 `/Applications` 的符号链接；
-3. 调用 `hdiutil create -volname "拾光 · Looma" -format UDZO -imagekey zlib-level=9` 生成压缩镜像 `build/拾光 · Looma v1.0.0.dmg` 并清理暂存目录。
+3. 调用 `hdiutil create -volname "拾光 · Looma" -format UDZO -imagekey zlib-level=9` 生成压缩镜像 `build/拾光 · Looma v<版本号>.dmg` 并清理暂存目录。
 
 ### 常用开发与验证命令
 
 ```bash
-# 运行全部 20 项 Swift Testing 回归测试
+# 运行全部 Swift Testing 回归测试
 swift test
 
 # 快速语法检查与 Debug 编译
@@ -299,14 +306,10 @@ swift build
 
 # 校验签名与 DMG 完整性
 codesign --verify --deep --strict "build/拾光 · Looma.app"
-hdiutil verify "build/拾光 · Looma v1.0.0.dmg"
-
-# 覆盖更新已安装到系统目录的应用并重启
-pkill -x Looma 2>/dev/null || true
-rm -rf "/Applications/拾光 · Looma.app"
-cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
-open "/Applications/拾光 · Looma.app"
+hdiutil verify "build/拾光 · Looma v$(cat VERSION).dmg"
 ```
+
+安装到本机前，先正常退出应用并保留上一版应用包。替换后在「设置 → 关于」核对版本号、构建号和最新一条更新记录。
 
 ---
 

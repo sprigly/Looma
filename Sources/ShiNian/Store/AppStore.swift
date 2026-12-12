@@ -1,60 +1,7 @@
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
-
-/// Thread-safe monotonic generation tracker ensuring stale queued async writes
-/// can NEVER overwrite a newer immediate/sync write on `ioQueue`.
-final class WriteGenerationTracker: @unchecked Sendable {
-    private let lock = NSLock()
-    private var workspaceGen: UInt64 = 0
-    private var documentsGen: UInt64 = 0
-    private var sessionsGen: UInt64 = 0
-    private var secretsGen: UInt64 = 0
-
-    func nextWorkspaceGen() -> UInt64 {
-        lock.lock(); defer { lock.unlock() }
-        workspaceGen &+= 1
-        return workspaceGen
-    }
-
-    func isLatestWorkspaceGen(_ gen: UInt64) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return workspaceGen == gen
-    }
-
-    func nextDocumentsGen() -> UInt64 {
-        lock.lock(); defer { lock.unlock() }
-        documentsGen &+= 1
-        return documentsGen
-    }
-
-    func isLatestDocumentsGen(_ gen: UInt64) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return documentsGen == gen
-    }
-
-    func nextSessionsGen() -> UInt64 {
-        lock.lock(); defer { lock.unlock() }
-        sessionsGen &+= 1
-        return sessionsGen
-    }
-
-    func isLatestSessionsGen(_ gen: UInt64) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return sessionsGen == gen
-    }
-
-    func nextSecretsGen() -> UInt64 {
-        lock.lock(); defer { lock.unlock() }
-        secretsGen &+= 1
-        return secretsGen
-    }
-
-    func isLatestSecretsGen(_ gen: UInt64) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return secretsGen == gen
-    }
-}
 
 @MainActor
 final class AppStore: ObservableObject {
@@ -96,6 +43,10 @@ final class AppStore: ObservableObject {
         var after: AppSnapshot?
         let createdEpoch: UInt64
         var committedEpoch: UInt64?
+        // A regular AI action also updates its own conversation as it streams.
+        // Only an explicit single-session restore should rewind the conversation.
+        var restoredSessionID: UUID?
+        var sessionAttachments: SessionAttachmentUndo?
     }
     private var undoRecords: [UUID: TransactionRecord] = [:]
     private var lastTransactionId: UUID? = nil
@@ -163,11 +114,16 @@ final class AppStore: ObservableObject {
     private var documentsDirURL: URL
     private var aiSessionsDirURL: URL
     private var secretsURL: URL
-    private let ioQueue = DispatchQueue(label: "com.looma.persistence", qos: .utility)
-    private let writeTracker = WriteGenerationTracker()
+    private let ioQueue: DispatchQueue
+    private enum WriteArea: String, CaseIterable {
+        case documents = "文档", sessions = "会话", workspace = "工作区", secrets = "本地凭据", full = "全量保存"
+    }
+    private var writeTickets: [WriteArea: UUID] = [:]
+    private var writeFailures: [WriteArea: String] = [:]
+    @Published private(set) var storageWriteError: String?
     private var backupSchedulerTask: Task<Void, Never>? = nil
 
-    // Incremental per-shard dirty tracking & debounce tasks (O(1) saves!)
+    // Dirty IDs stay pending until the corresponding index and body writes succeed.
     private var workspaceSaveTask: Task<Void, Never>? = nil
     private var docSaveTask: Task<Void, Never>? = nil
     private var sessionSaveTask: Task<Void, Never>? = nil
@@ -210,7 +166,11 @@ final class AppStore: ObservableObject {
         return "分片存储 · 核心索引 \(coreSizeStr) · \(docCount) 篇独立 .md 文档 · \(sessionCount) 个 AI 会话分片"
     }
 
-    init(useSeedIfEmpty: Bool = false, customStorageURL: URL? = nil) {
+    init(
+        useSeedIfEmpty: Bool = false, customStorageURL: URL? = nil,
+        ioQueue: DispatchQueue = DispatchQueue(label: "com.looma.persistence", qos: .utility)
+    ) {
+        self.ioQueue = ioQueue
         if let customStorageURL {
             let dir = customStorageURL.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -349,8 +309,11 @@ final class AppStore: ObservableObject {
         }
 
         // 1. Flush ALL shards + secrets synchronously through serialized ioQueue first
-        writeAllShardsSync(to: oldDir)
-        saveSecretsToDiskSync()
+        saveSecretsToDisk(immediate: true)
+        guard writeFailures[.secrets] == nil, writeAllShardsSync(to: oldDir) else {
+            showToast(message: "迁移前保存失败，已保留原目录", detail: storageWriteError, accent: .warning)
+            return false
+        }
 
         // 2. Create destination folder & recursively copy + verify EVERY shard file (non-destructively)
         do {
@@ -410,17 +373,6 @@ final class AppStore: ObservableObject {
             canUndo: false
         )
         return true
-    }
-
-    private func saveSecretsToDiskSync() {
-        let vault = secrets
-        let url = secretsURL
-        let gen = writeTracker.nextSecretsGen()
-        let tracker = writeTracker
-        ioQueue.sync {
-            guard tracker.isLatestSecretsGen(gen) else { return }
-            try? Self.writeSecretsAtomically(vault: vault, to: url)
-        }
     }
 
     private nonisolated static func writeSecretsAtomically(vault: LocalSecretsVault, to url: URL) throws {
@@ -486,23 +438,10 @@ final class AppStore: ObservableObject {
                 }
             }
 
-            // Verify every file under documents/ and ai_sessions/ matches source byte-for-byte
-            for sub in ["documents", "ai_sessions"] {
-                let srcSub = sourceDir.appendingPathComponent(sub, isDirectory: true)
-                let dstSub = destDir.appendingPathComponent(sub, isDirectory: true)
-                if fm.fileExists(atPath: srcSub.path) {
-                    guard let subFiles = try? fm.contentsOfDirectory(at: srcSub, includingPropertiesForKeys: nil, options: []) else {
-                        return false
-                    }
-                    for sf in subFiles where sf.lastPathComponent != ".DS_Store" {
-                        let df = dstSub.appendingPathComponent(sf.lastPathComponent)
-                        guard let sBytes = try? Data(contentsOf: sf),
-                              let dBytes = try? Data(contentsOf: df),
-                              sBytes == dBytes else {
-                            return false
-                        }
-                    }
-                }
+            // Compare nested attachment trees as directories, without following symbolic links.
+            for item in items where item.lastPathComponent != ".DS_Store" {
+                let destination = destDir.appendingPathComponent(item.lastPathComponent)
+                guard fm.contentsEqual(atPath: item.path, andPath: destination.path) else { return false }
             }
 
             let srcDB = sourceDir.appendingPathComponent("database.json")
@@ -859,6 +798,11 @@ final class AppStore: ObservableObject {
 
     @discardableResult
     func beginTransaction(before: AppSnapshot? = nil) -> UUID {
+        // Single-item restore has no message-linked undo button. Once superseded
+        // its private attachment copies are no longer reachable through the UI.
+        if let lastTransactionId, undoRecords[lastTransactionId]?.restoredSessionID != nil {
+            undoRecords.removeValue(forKey: lastTransactionId)
+        }
         let txId = UUID()
         undoRecords[txId] = TransactionRecord(
             id: txId,
@@ -969,8 +913,40 @@ final class AppStore: ObservableObject {
     func rollbackTransaction(_ txId: UUID? = nil) -> TransactionRollbackStatus {
         let targetId = txId ?? lastTransactionId
         guard let targetId, let record = undoRecords[targetId] else { return .notFound }
+        guard !isStorageWriteLocked else {
+            showToast(message: "工作区只读，未执行撤销", accent: .warning)
+            return .blockedByConflict
+        }
 
         if let after = record.after {
+            if let id = record.restoredSessionID {
+                guard let index = settings.savedAISessions.firstIndex(where: { $0.id == id }),
+                      settings.savedAISessions[index] == after.settings?.savedAISessions.first(where: { $0.id == id }) else {
+                    showToast(message: "会话已被编辑或删除，未覆盖后续更改", accent: .warning)
+                    return .blockedByConflict
+                }
+                do {
+                    try record.sessionAttachments?.apply(in: dataDirectoryURL, undo: true)
+                } catch {
+                    showToast(message: "未能撤销会话恢复", detail: error.localizedDescription, accent: .warning)
+                    return .blockedByConflict
+                }
+                if let original = record.before.settings?.savedAISessions.first(where: { $0.id == id }) {
+                    settings.savedAISessions[index] = original
+                    saveAISessionShard(id)
+                } else {
+                    settings.savedAISessions.remove(at: index)
+                    deleteAISessionShard(id)
+                }
+                undoRecords.removeValue(forKey: targetId)
+                if lastTransactionId == targetId { lastTransactionId = nil }
+                if flushPendingWritesSync() {
+                    showToast(message: "已撤销会话恢复", accent: .neutral)
+                } else {
+                    showToast(message: "已在内存中撤销会话恢复，请重试保存", accent: .warning)
+                }
+                return .reverted
+            }
             let ideaMerge = revertEntityList(current: ideas, before: record.before.ideas, after: after.ideas)
             let projMerge = revertEntityList(
                 current: projects,
@@ -1018,12 +994,17 @@ final class AppStore: ObservableObject {
                 )
                 return .blockedByConflict
             }
+            guard totalReverted > 0 else {
+                showToast(message: "没有可撤销的变更", accent: .neutral)
+                return .notFound
+            }
 
             withAnimation(DS.springFluid) {
                 ideas = ideaMerge.result
                 projects = projMerge.result
                 tasks = taskMerge.result
                 documents = docMerge.result
+                nextSettings.hasPendingChanges = true
                 settings = nextSettings
                 if let selId = selectedDocumentId, !activeDocuments.contains(where: { $0.id == selId }) {
                     selectedDocumentId = activeDocuments.first?.id
@@ -1035,22 +1016,22 @@ final class AppStore: ObservableObject {
             if lastTransactionId == targetId {
                 lastTransactionId = nil
             }
-            writeAllShardsSync(to: dataDirectoryURL)
+            let saved = writeAllShardsSync(to: dataDirectoryURL)
             syncFollowUpNotifications()
 
             if totalConflicted > 0 {
                 showToast(
                     message: "已撤销 \(totalReverted) 项，保留 \(totalConflicted) 项后续编辑",
-                    detail: "此事务之后的独立修改均未受影响",
+                    detail: saved ? "此事务之后的独立修改均未受影响" : "仅在内存中撤销，请重试保存",
                     accent: .warning,
                     canUndo: false
                 )
                 return .partialConflict(revertedCount: totalReverted, conflictedCount: totalConflicted)
             } else {
                 showToast(
-                    message: "已精准回滚本次变更",
+                    message: saved ? "已精准回滚本次变更" : "已在内存中撤销，请重试保存",
                     detail: "此操作之后的独立编辑均完好保留",
-                    accent: .neutral,
+                    accent: saved ? .neutral : .warning,
                     canUndo: false
                 )
                 return .reverted
@@ -1084,9 +1065,10 @@ final class AppStore: ObservableObject {
         if lastTransactionId == targetId {
             lastTransactionId = nil
         }
-        writeAllShardsSync(to: dataDirectoryURL)
+        settings.hasPendingChanges = true
+        let saved = writeAllShardsSync(to: dataDirectoryURL)
         syncFollowUpNotifications()
-        showToast(message: "已原子回滚本次变更", detail: "数据与配置已恢复到变更前状态", accent: .neutral, canUndo: false)
+        showToast(message: saved ? "已原子回滚本次变更" : "已在内存中撤销，请重试保存", accent: saved ? .neutral : .warning)
         return .reverted
     }
 
@@ -1725,8 +1707,6 @@ final class AppStore: ObservableObject {
         saveDocumentShard(doc.id)
         if linkToProjectId != nil || linkToIdeaId != nil {
             markDirtyAndSave()
-        } else if !settings.hasPendingChanges {
-            settings.hasPendingChanges = true
         }
         return doc
     }
@@ -1790,8 +1770,6 @@ final class AppStore: ObservableObject {
         if let content { documents[idx].content = content }
         documents[idx].updatedAt = Date()
         mutationEpoch &+= 1
-        if !settings.hasPendingChanges { settings.hasPendingChanges = true }
-        // O(1) incremental write: ONLY writes documents/<docId>.md + documents/index.json!
         saveDocumentShard(docId)
     }
 
@@ -1938,18 +1916,8 @@ final class AppStore: ObservableObject {
         guard !isStorageWriteLocked else { return }
         let vault = secrets
         let url = secretsURL
-        let gen = writeTracker.nextSecretsGen()
-        let tracker = writeTracker
-        if immediate {
-            ioQueue.sync {
-                guard tracker.isLatestSecretsGen(gen) else { return }
-                try? Self.writeSecretsAtomically(vault: vault, to: url)
-            }
-        } else {
-            ioQueue.async {
-                guard tracker.isLatestSecretsGen(gen) else { return }
-                try? Self.writeSecretsAtomically(vault: vault, to: url)
-            }
+        submitWrite(.secrets, immediate: immediate) {
+            try Self.writeSecretsAtomically(vault: vault, to: url)
         }
     }
 
@@ -1982,11 +1950,12 @@ final class AppStore: ObservableObject {
                 }
                 throw error
             }
-            // The actor has not yielded. Invalidate pending debounced snapshots before releasing the queue.
-            if workspace != nil { _ = writeTracker.nextWorkspaceGen() }
-            if vault != nil { _ = writeTracker.nextSecretsGen() }
         }
-        if let vault { secrets = vault }
+        if let vault {
+            acknowledgeWrite(.secrets)
+            secrets = vault
+        }
+        if workspace != nil { acknowledgeWrite(.workspace) }
         if let next {
             workspaceSaveTask?.cancel()
             mutationEpoch &+= 1
@@ -2679,19 +2648,19 @@ final class AppStore: ObservableObject {
             guard let ss = snapshotDB.settings.savedAISessions.first(where: { $0.id == entityId }) else {
                 throw NSError(domain: "LoomaBackup", code: 404, userInfo: [NSLocalizedDescriptionKey: "快照中未找到该 AI 会话"])
             }
-            let prefix = "ai_sessions/attachments/\(entityId.uuidString)/"
-            let allKeys = Set((snapshotDB.bundledAttachments?.keys.map { $0 } ?? []) + (snapshotDB.blobAttachmentRefs?.keys.map { $0 } ?? []))
-            let rels = Set(allKeys.filter { $0.hasPrefix(prefix) })
-            if !rels.isEmpty {
-                try BackupService.materializeAttachments(
-                    from: snapshotDB,
-                    onlyRelativePaths: rels,
-                    into: dataDirectoryURL,
-                    blobSearchDirectories: blobDirs,
-                    passphrase: effectivePass
-                )
+            let attachments = try SessionAttachmentUndo(
+                restoring: entityId, from: snapshotDB, in: dataDirectoryURL,
+                blobDirectories: blobDirs, passphrase: effectivePass
+            )
+            if attachments == nil, settings.savedAISessions.first(where: { $0.id == entityId }) == ss {
+                let message = "会话与快照一致，无需恢复"
+                showToast(message: message)
+                return message
             }
+            try attachments?.apply(in: dataDirectoryURL, undo: false)
             let tx = beginTransaction()
+            undoRecords[tx]?.restoredSessionID = entityId
+            undoRecords[tx]?.sessionAttachments = attachments
             if let idx = settings.savedAISessions.firstIndex(where: { $0.id == entityId }) {
                 settings.savedAISessions[idx] = ss
             } else {
@@ -2705,6 +2674,10 @@ final class AppStore: ObservableObject {
         settings.hasPendingChanges = true
         mutationEpoch &+= 1
         saveToDisk(immediate: true)
+        if let storageWriteError {
+            showToast(message: "已在内存中恢复，请重试保存", detail: storageWriteError, accent: .warning, canUndo: true)
+            throw VersionedBackup.invalid("已在内存中恢复，但保存未完成。请重试保存或撤销。")
+        }
         showToast(message: summaryMessage, detail: "其他项目、任务与文档保持不变（支持随时撤销）", accent: .success, canUndo: true)
         return summaryMessage
     }
@@ -2732,6 +2705,9 @@ final class AppStore: ObservableObject {
         // 1. Validate & decrypt target snapshot + validate all registered attachments BEFORE touching workspace
         let snapshot = try BackupService.inspectSnapshot(at: snapshotURL, passphrase: effectivePass, expectedDigest: expectedDigest)
         let db = try BackupService.portable(snapshot, directories: blobSearchDirectories(for: snapshotURL), passphrase: effectivePass)
+        guard !isBackupRunning, flushPendingWritesSync() else {
+            throw VersionedBackup.invalid("备份正在进行或当前工作区尚未保存，已取消恢复。")
+        }
 
         // 2. Automatically write a pre-restore safety snapshot before overwriting current workspace!
         var safetyURL: URL? = nil
@@ -2839,13 +2815,12 @@ final class AppStore: ObservableObject {
         let targetDrafts = mergedSettings.tempAIDrafts
         let expectedAttachments = db.bundledAttachments ?? [:]
 
-        // 4. Stage & verify ALL shards + attachments inside a sibling staging folder on the same volume
-        //    so read-only directories, disk-full conditions, or corrupt writes fail BEFORE touching live data!
+        // 4. Prepare and verify all replacements on the destination volume.
         let fm = FileManager.default
         try fm.createDirectory(at: dataDirectoryURL, withIntermediateDirectories: true)
         let stagingDir = dataDirectoryURL.appendingPathComponent(".looma-restore-staging-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: stagingDir) }
-        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
 
         try Self.writeAllShardsStrict(
             to: stagingDir,
@@ -2867,46 +2842,44 @@ final class AppStore: ObservableObject {
             throw VersionedBackup.invalid("恢复暂存区校验失败，原工作区未改动，请检查磁盘空间与写权限。")
         }
 
-        // 5. Commit verified attachments & shards to live workspace synchronously on ioQueue with strict error propagation
-        workspaceSaveTask?.cancel()
-        docSaveTask?.cancel()
-        sessionSaveTask?.cancel()
-        _ = writeTracker.nextWorkspaceGen()
-        _ = writeTracker.nextDocumentsGen()
-        _ = writeTracker.nextSessionsGen()
-
+        // 5. Only retire files owned by the old indexes. Preserve unrelated files,
+        //    preferences, archived backups and unreferenced media in the same folder.
         let liveDir = dataDirectoryURL
-        try ioQueue.sync {
-            try BackupService.materializeAttachments(from: db, into: liveDir)
-            try Self.writeAllShardsStrict(
-                to: liveDir,
-                workspace: targetWorkspace,
-                docs: targetDocs,
-                sessions: targetSessions,
-                drafts: targetDrafts
-            )
+        func shardPaths(_ docs: [MarkdownDocument], _ sessions: [SavedAISession]) -> [String] {
+            docs.map { "documents/\($0.id.uuidString).md" } + sessions.map { "ai_sessions/\($0.id.uuidString).json" }
+        }
+        let targets = shardPaths(targetDocs, targetSessions)
+        let obsolete = Set(shardPaths(documents, settings.savedAISessions)).subtracting(targets)
+        let installs = expectedAttachments.keys.sorted() + targets
+            + ["documents/index.json", "ai_sessions/index.json", "ai_sessions/drafts.json", "workspace.json"]
+        do {
+            try ioQueue.sync {
+                try WorkspaceRestoreTransaction.commit(in: liveDir, stage: stagingDir, installing: installs,
+                                                       removing: obsolete.sorted()) {
+                    guard verifyShardedDirectory(
+                        at: liveDir,
+                        expectedIdeasCount: db.ideas.count,
+                        expectedProjectsCount: db.projects.count,
+                        expectedTasksCount: db.tasks.count,
+                        expectedDocs: targetDocs,
+                        expectedSessions: targetSessions,
+                        expectedDrafts: targetDrafts
+                    ), Self.verifyMaterializedAttachments(expectedAttachments, in: liveDir) else {
+                        throw VersionedBackup.invalid("整库恢复写盘后校验未通过，已取消恢复。")
+                    }
+                }
+            }
+        } catch {
+            if WorkspaceRestoreTransaction.hasPendingRecovery(in: liveDir) {
+                isStorageWriteLocked = true
+                storageLoadError = "恢复中断，已保留原始文件。请检查磁盘空间和目录权限后重新加载资料库。"
+            }
+            throw error
         }
 
-        // 6. Mandatory post-commit read-back verification BEFORE mutating in-memory state or reporting success!
-        guard verifyShardedDirectory(
-            at: liveDir,
-            expectedIdeasCount: db.ideas.count,
-            expectedProjectsCount: db.projects.count,
-            expectedTasksCount: db.tasks.count,
-            expectedDocs: targetDocs,
-            expectedSessions: targetSessions,
-            expectedDrafts: targetDrafts
-        ), Self.verifyMaterializedAttachments(expectedAttachments, in: liveDir) else {
-            throw VersionedBackup.invalid("整库恢复写盘后校验未通过，请检查磁盘空间与目录权限，必要时可通过恢复前安全快照回滚。")
-        }
-
-        // 7. Disk state is 100% written and verified — now commit live in-memory state cleanly!
-        dirtyDocumentIds.removeAll()
-        removedDocumentIds.removeAll()
-        dirtySessionIds.removeAll()
-        removedSessionIds.removeAll()
-        draftsDirty = false
-
+        // 6. Publish the new state only after the on-disk transaction committed.
+        undoRecords.removeAll()
+        lastTransactionId = nil
         ideas = db.ideas
         projects = db.projects
         tasks = db.tasks
@@ -2918,7 +2891,7 @@ final class AppStore: ObservableObject {
         return safetyURL
     }
 
-    // MARK: - Sharded O(1) Serialized Persistence (workspace.json + documents/*.md + ai_sessions/*.json)
+    // MARK: - Serialized persistence
 
     private func strippedCoreSettings() -> AppSettings {
         var core = settings
@@ -2927,45 +2900,97 @@ final class AppStore: ObservableObject {
         return core
     }
 
-    func saveToDisk(immediate: Bool = false) {
-        guard !isStorageWriteLocked else { return }
-        workspaceSaveTask?.cancel()
-        let workspace = ShardedWorkspaceFile(
-            ideas: ideas,
-            projects: projects,
-            tasks: tasks,
-            settings: strippedCoreSettings()
-        )
-        let wsURL = workspaceURL
-        let gen = writeTracker.nextWorkspaceGen()
-        let tracker = writeTracker
+    private var workspaceSnapshot: ShardedWorkspaceFile {
+        ShardedWorkspaceFile(ideas: ideas, projects: projects, tasks: tasks, settings: strippedCoreSettings())
+    }
 
+    /// The main actor submits every write to one FIFO queue. Tickets only govern acknowledgments:
+    /// never skip a queued delta, and never let an earlier completion clear newer changes.
+    private func submitWrite(_ area: WriteArea, immediate: Bool, operation: @escaping @Sendable () throws -> Void) {
+        let ticket = UUID()
+        writeTickets[area] = ticket
         if immediate {
-            // Execute synchronously on the SAME serial ioQueue so NO stale async write can overtake it!
-            ioQueue.sync {
-                guard tracker.isLatestWorkspaceGen(gen) else { return }
-                try? Self.writeWorkspaceAtomically(workspace, to: wsURL)
-            }
-            flushDirtyDocumentsSync()
-            flushDirtySessionsSync()
-            return
-        }
-
-        workspaceSaveTask = Task { [ioQueue, tracker] in
-            try? await Task.sleep(nanoseconds: 320_000_000)
-            guard !Task.isCancelled, tracker.isLatestWorkspaceGen(gen) else { return }
-            ioQueue.async {
-                guard tracker.isLatestWorkspaceGen(gen) else { return }
-                try? Self.writeWorkspaceAtomically(workspace, to: wsURL)
+            let result = ioQueue.sync { Result { try operation() } }
+            finishWrite(area, ticket: ticket, result: result)
+        } else {
+            ioQueue.async { [weak self] in
+                let result = Result { try operation() }
+                Task { @MainActor [weak self] in
+                    self?.finishWrite(area, ticket: ticket, result: result)
+                }
             }
         }
     }
 
-    /// Drains all pending debounced writes synchronously on the serial `ioQueue` (safe for shutdown & tests).
-    func flushPendingWritesSync() {
+    private func finishWrite(_ area: WriteArea, ticket: UUID, result: Result<Void, Error>) {
+        guard writeTickets[area] == ticket else { return }
+        switch result {
+        case .success:
+            acknowledgeWrite(area)
+        case .failure(let error):
+            writeTickets[area] = nil
+            writeFailures[area] = error.localizedDescription
+            refreshWriteError()
+        }
+    }
+
+    private func acknowledgeWrite(_ area: WriteArea) {
+        writeTickets[area] = nil
+        switch area {
+        case .documents:
+            dirtyDocumentIds.removeAll()
+            removedDocumentIds.removeAll()
+        case .sessions:
+            dirtySessionIds.removeAll()
+            removedSessionIds.removeAll()
+            draftsDirty = false
+        case .workspace, .secrets, .full: break
+        }
+        if writeFailures.removeValue(forKey: area) != nil { refreshWriteError() }
+    }
+
+    private func refreshWriteError() {
+        let messages = WriteArea.allCases.compactMap { area in
+            writeFailures[area].map { "\(area.rawValue) · \($0)" }
+        }
+        storageWriteError = messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+
+    func saveToDisk(immediate: Bool = false) {
         guard !isStorageWriteLocked else { return }
+        workspaceSaveTask?.cancel()
+        if immediate {
+            if writeFailures[.full] != nil {
+                writeAllShardsSync(to: dataDirectoryURL)
+                return
+            }
+            flushDocuments(immediate: true)
+            flushSessions(immediate: true)
+            writeWorkspace(immediate: true)
+        } else {
+            workspaceSaveTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 320_000_000)
+                guard !Task.isCancelled, let self, !self.isStorageWriteLocked else { return }
+                self.writeWorkspace(immediate: false)
+            }
+        }
+    }
+
+    private func writeWorkspace(immediate: Bool) {
+        let workspace = workspaceSnapshot
+        let url = workspaceURL
+        submitWrite(.workspace, immediate: immediate) {
+            try Self.writeWorkspaceAtomically(workspace, to: url)
+        }
+    }
+
+    /// Retry every unconfirmed batch, including any async commit whose acknowledgment is still pending.
+    @discardableResult
+    func flushPendingWritesSync() -> Bool {
+        guard !isStorageWriteLocked else { return false }
         saveToDisk(immediate: true)
         saveSecretsToDisk(immediate: true)
+        return writeFailures.isEmpty
     }
 
     private nonisolated static func writeWorkspaceAtomically(_ workspace: ShardedWorkspaceFile, to wsURL: URL) throws {
@@ -2973,6 +2998,12 @@ final class AppStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(workspace).write(to: wsURL, options: .atomic)
+    }
+
+    /// A shard change must invalidate a running backup even if the pending flag was already set.
+    private func markShardChanged() {
+        mutationEpoch &+= 1
+        if !settings.hasPendingChanges { markDirtyAndSave() }
     }
 
     func saveDocumentShard(_ docId: UUID) {
@@ -2990,35 +3021,17 @@ final class AppStore: ObservableObject {
     }
 
     private func scheduleDocumentFlush() {
+        writeTickets[.documents] = nil
+        markShardChanged()
         docSaveTask?.cancel()
         docSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                self?.flushDirtyDocumentsAsync()
-            }
+            self?.flushDocuments(immediate: false)
         }
     }
 
-    private func flushDirtyDocumentsAsync() {
-        guard !isStorageWriteLocked else { return }
-        guard !dirtyDocumentIds.isEmpty || !removedDocumentIds.isEmpty else { return }
-        let dir = documentsDirURL
-        let dirtyDocs = documents.filter { dirtyDocumentIds.contains($0.id) }
-        let removedIds = removedDocumentIds
-        let indexEntries = documents.map { DocumentIndexEntry($0) }
-        dirtyDocumentIds.removeAll()
-        removedDocumentIds.removeAll()
-        let gen = writeTracker.nextDocumentsGen()
-        let tracker = writeTracker
-
-        ioQueue.async {
-            guard tracker.isLatestDocumentsGen(gen) else { return }
-            Self.writeDocumentBatch(dir: dir, docs: dirtyDocs, removedIds: removedIds, indexEntries: indexEntries)
-        }
-    }
-
-    private func flushDirtyDocumentsSync() {
+    func flushDocuments(immediate: Bool) {
         guard !isStorageWriteLocked else { return }
         docSaveTask?.cancel()
         guard !dirtyDocumentIds.isEmpty || !removedDocumentIds.isEmpty else { return }
@@ -3026,14 +3039,8 @@ final class AppStore: ObservableObject {
         let dirtyDocs = documents.filter { dirtyDocumentIds.contains($0.id) }
         let removedIds = removedDocumentIds
         let indexEntries = documents.map { DocumentIndexEntry($0) }
-        dirtyDocumentIds.removeAll()
-        removedDocumentIds.removeAll()
-        let gen = writeTracker.nextDocumentsGen()
-        let tracker = writeTracker
-
-        ioQueue.sync {
-            guard tracker.isLatestDocumentsGen(gen) else { return }
-            Self.writeDocumentBatch(dir: dir, docs: dirtyDocs, removedIds: removedIds, indexEntries: indexEntries)
+        submitWrite(.documents, immediate: immediate) {
+            try Self.writeDocumentBatch(dir: dir, docs: dirtyDocs, removedIds: removedIds, indexEntries: indexEntries)
         }
     }
 
@@ -3042,21 +3049,27 @@ final class AppStore: ObservableObject {
         docs: [MarkdownDocument],
         removedIds: Set<UUID>,
         indexEntries: [DocumentIndexEntry]
-    ) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    ) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for doc in docs {
             let fileURL = dir.appendingPathComponent("\(doc.id.uuidString).md")
-            try? doc.content.write(to: fileURL, atomically: true, encoding: .utf8)
-        }
-        for rid in removedIds {
-            let fileURL = dir.appendingPathComponent("\(rid.uuidString).md")
-            try? fm.removeItem(at: fileURL)
+            try doc.content.write(to: fileURL, atomically: true, encoding: .utf8)
         }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let idxData = try? encoder.encode(indexEntries) {
-            try? idxData.write(to: dir.appendingPathComponent("index.json"), options: [.atomic])
+        try encoder.encode(indexEntries).write(to: dir.appendingPathComponent("index.json"), options: .atomic)
+        // Retire unreferenced bodies only after publishing the new index.
+        try removeShards(removedIds, in: dir, extension: "md")
+    }
+
+    private nonisolated static func removeShards(_ ids: Set<UUID>, in dir: URL, extension ext: String) throws {
+        for id in ids {
+            let file = dir.appendingPathComponent("\(id.uuidString).\(ext)")
+            // Never recurse if another program replaced a shard with a directory.
+            if unlink(file.path) != 0 {
+                let code = errno
+                if code != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+            }
         }
     }
 
@@ -3081,83 +3094,36 @@ final class AppStore: ObservableObject {
     }
 
     private func scheduleSessionFlush() {
+        writeTickets[.sessions] = nil
+        markShardChanged()
         sessionSaveTask?.cancel()
         sessionSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                self?.flushDirtySessionsAsync()
-            }
+            self?.flushSessions(immediate: false)
         }
     }
 
-    private func flushDirtySessionsAsync() {
-        guard !isStorageWriteLocked else { return }
-        guard !dirtySessionIds.isEmpty || !removedSessionIds.isEmpty || draftsDirty else { return }
-        let dir = aiSessionsDirURL
-        let dirtySessions = settings.savedAISessions.filter { dirtySessionIds.contains($0.id) }
-        let removedIds = removedSessionIds
-        let writeDrafts = draftsDirty
-        let drafts = settings.tempAIDrafts
-        let indexEntries = settings.savedAISessions.map {
-            AISessionIndexEntry(
-                id: $0.id,
-                title: $0.title,
-                category: $0.category,
-                updatedAt: $0.updatedAt,
-                messageCount: $0.messages.count
-            )
-        }
-        dirtySessionIds.removeAll()
-        removedSessionIds.removeAll()
-        draftsDirty = false
-        let gen = writeTracker.nextSessionsGen()
-        let tracker = writeTracker
-
-        ioQueue.async {
-            guard tracker.isLatestSessionsGen(gen) else { return }
-            Self.writeSessionBatch(
-                dir: dir,
-                sessions: dirtySessions,
-                removedIds: removedIds,
-                indexEntries: indexEntries,
-                drafts: writeDrafts ? drafts : nil
-            )
-        }
-    }
-
-    private func flushDirtySessionsSync() {
+    func flushSessions(immediate: Bool) {
         guard !isStorageWriteLocked else { return }
         sessionSaveTask?.cancel()
         guard !dirtySessionIds.isEmpty || !removedSessionIds.isEmpty || draftsDirty else { return }
         let dir = aiSessionsDirURL
         let dirtySessions = settings.savedAISessions.filter { dirtySessionIds.contains($0.id) }
         let removedIds = removedSessionIds
-        let writeDrafts = draftsDirty
-        let drafts = settings.tempAIDrafts
-        let indexEntries = settings.savedAISessions.map {
-            AISessionIndexEntry(
-                id: $0.id,
-                title: $0.title,
-                category: $0.category,
-                updatedAt: $0.updatedAt,
-                messageCount: $0.messages.count
+        let drafts = draftsDirty ? settings.tempAIDrafts : nil
+        let indexEntries = Self.sessionIndex(settings.savedAISessions)
+        submitWrite(.sessions, immediate: immediate) {
+            try Self.writeSessionBatch(
+                dir: dir, sessions: dirtySessions, removedIds: removedIds, indexEntries: indexEntries, drafts: drafts
             )
         }
-        dirtySessionIds.removeAll()
-        removedSessionIds.removeAll()
-        draftsDirty = false
-        let gen = writeTracker.nextSessionsGen()
-        let tracker = writeTracker
+    }
 
-        ioQueue.sync {
-            guard tracker.isLatestSessionsGen(gen) else { return }
-            Self.writeSessionBatch(
-                dir: dir,
-                sessions: dirtySessions,
-                removedIds: removedIds,
-                indexEntries: indexEntries,
-                drafts: writeDrafts ? drafts : nil
+    private nonisolated static func sessionIndex(_ sessions: [SavedAISession]) -> [AISessionIndexEntry] {
+        sessions.map {
+            AISessionIndexEntry(
+                id: $0.id, title: $0.title, category: $0.category, updatedAt: $0.updatedAt, messageCount: $0.messages.count
             )
         }
     }
@@ -3168,32 +3134,23 @@ final class AppStore: ObservableObject {
         removedIds: Set<UUID>,
         indexEntries: [AISessionIndexEntry],
         drafts: [TempAIDraft]?
-    ) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    ) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         for session in sessions {
             let fileURL = dir.appendingPathComponent("\(session.id.uuidString).json")
-            if let data = try? encoder.encode(session) {
-                try? data.write(to: fileURL, options: [.atomic])
-            }
+            try encoder.encode(session).write(to: fileURL, options: .atomic)
         }
-        for rid in removedIds {
-            let fileURL = dir.appendingPathComponent("\(rid.uuidString).json")
-            try? fm.removeItem(at: fileURL)
+        if let drafts {
+            try encoder.encode(drafts).write(to: dir.appendingPathComponent("drafts.json"), options: .atomic)
         }
-        if let idxData = try? encoder.encode(indexEntries) {
-            try? idxData.write(to: dir.appendingPathComponent("index.json"), options: [.atomic])
-        }
-        if let drafts, let dData = try? encoder.encode(drafts) {
-            try? dData.write(to: dir.appendingPathComponent("drafts.json"), options: [.atomic])
-        }
+        try encoder.encode(indexEntries).write(to: dir.appendingPathComponent("index.json"), options: .atomic)
+        try removeShards(removedIds, in: dir, extension: "json")
     }
 
-    /// Strictly throwing shard writer for atomic, verified restores (zero swallowed `try?`).
-    /// Writes `documents/` and `ai_sessions/` BEFORE `workspace.json` so a read-only sub-directory
-    /// aborts before replacing the root workspace manifest.
+    /// A full save may retire previously indexed shards only. The same directories may
+    /// contain user files, unindexed recovery copies or attachment subdirectories.
     private nonisolated static func writeAllShardsStrict(
         to dir: URL,
         workspace: ShardedWorkspaceFile,
@@ -3201,55 +3158,29 @@ final class AppStore: ObservableObject {
         sessions: [SavedAISession],
         drafts: [TempAIDraft]
     ) throws {
-        let fm = FileManager.default
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        // 1. Write documents/ shards + index.json + prune stale .md shards
         let docsDir = dir.appendingPathComponent("documents", isDirectory: true)
-        try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
-        for doc in docs {
-            let fileURL = docsDir.appendingPathComponent("\(doc.id.uuidString).md")
-            try doc.content.write(to: fileURL, atomically: true, encoding: .utf8)
-        }
-        let docEntries = docs.map { DocumentIndexEntry($0) }
-        let docIdxData = try encoder.encode(docEntries)
-        try docIdxData.write(to: docsDir.appendingPathComponent("index.json"), options: [.atomic])
-        let validDocFiles = Set(docs.map { "\($0.id.uuidString).md" })
-        for f in try fm.contentsOfDirectory(at: docsDir, includingPropertiesForKeys: nil) where f.pathExtension == "md" && !validDocFiles.contains(f.lastPathComponent) {
-            try fm.removeItem(at: f)
-        }
-
-        // 2. Write ai_sessions/ shards + index.json + drafts.json + prune stale session shards
         let sessDir = dir.appendingPathComponent("ai_sessions", isDirectory: true)
-        try fm.createDirectory(at: sessDir, withIntermediateDirectories: true)
-        for session in sessions {
-            let sData = try encoder.encode(session)
-            try sData.write(to: sessDir.appendingPathComponent("\(session.id.uuidString).json"), options: [.atomic])
-        }
-        let sessionEntries = sessions.map {
-            AISessionIndexEntry(
-                id: $0.id,
-                title: $0.title,
-                category: $0.category,
-                updatedAt: $0.updatedAt,
-                messageCount: $0.messages.count
-            )
-        }
-        let sessIdxData = try encoder.encode(sessionEntries)
-        try sessIdxData.write(to: sessDir.appendingPathComponent("index.json"), options: [.atomic])
-        let draftsData = try encoder.encode(drafts)
-        try draftsData.write(to: sessDir.appendingPathComponent("drafts.json"), options: [.atomic])
-        let validSessionFiles = Set(sessions.map { "\($0.id.uuidString).json" } + ["index.json", "drafts.json"])
-        for f in try fm.contentsOfDirectory(at: sessDir, includingPropertiesForKeys: nil) where f.pathExtension == "json" && !validSessionFiles.contains(f.lastPathComponent) {
-            try fm.removeItem(at: f)
+        let docEntries = docs.map { DocumentIndexEntry($0) }
+        let sessionEntries = sessionIndex(sessions)
+
+        func obsoleteIDs<Entry: Decodable & Identifiable>(
+            in folder: URL, replacing entries: [Entry]
+        ) throws -> Set<UUID> where Entry.ID == UUID {
+            let index = folder.appendingPathComponent("index.json")
+            guard FileManager.default.fileExists(atPath: index.path) else { return [] }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let previous = try decoder.decode([Entry].self, from: Data(contentsOf: index))
+            return Set(previous.map(\.id)).subtracting(entries.map(\.id))
         }
 
-        // 3. Write workspace.json LAST once all child shards succeeded
-        let wsData = try encoder.encode(workspace)
-        try wsData.write(to: dir.appendingPathComponent("workspace.json"), options: [.atomic])
+        let removedDocs = try obsoleteIDs(in: docsDir, replacing: docEntries)
+        let removedSessions = try obsoleteIDs(in: sessDir, replacing: sessionEntries)
+        try writeDocumentBatch(dir: docsDir, docs: docs, removedIds: removedDocs, indexEntries: docEntries)
+        try writeSessionBatch(
+            dir: sessDir, sessions: sessions, removedIds: removedSessions, indexEntries: sessionEntries, drafts: drafts
+        )
+        try writeWorkspaceAtomically(workspace, to: dir.appendingPathComponent("workspace.json"))
     }
 
     private nonisolated static func verifyMaterializedAttachments(_ expected: [String: Data], in dir: URL) -> Bool {
@@ -3261,68 +3192,25 @@ final class AppStore: ObservableObject {
         return true
     }
 
-    private func writeAllShardsSync(to dir: URL) {
-        guard !isStorageWriteLocked else { return }
+    @discardableResult
+    private func writeAllShardsSync(to dir: URL) -> Bool {
+        guard !isStorageWriteLocked else { return false }
         workspaceSaveTask?.cancel()
         docSaveTask?.cancel()
         sessionSaveTask?.cancel()
-        dirtyDocumentIds.removeAll()
-        removedDocumentIds.removeAll()
-        dirtySessionIds.removeAll()
-        removedSessionIds.removeAll()
-        draftsDirty = false
-
-        let workspace = ShardedWorkspaceFile(
-            ideas: ideas,
-            projects: projects,
-            tasks: tasks,
-            settings: strippedCoreSettings()
-        )
-        let docsCopy = documents
-        let docEntries = docsCopy.map { DocumentIndexEntry($0) }
-        let sessionsCopy = settings.savedAISessions
-        let sessionEntries = sessionsCopy.map {
-            AISessionIndexEntry(
-                id: $0.id,
-                title: $0.title,
-                category: $0.category,
-                updatedAt: $0.updatedAt,
-                messageCount: $0.messages.count
-            )
+        for area in [WriteArea.workspace, .documents, .sessions] { writeTickets[area] = nil }
+        let workspace = workspaceSnapshot
+        let docs = documents
+        let sessions = settings.savedAISessions
+        let drafts = settings.tempAIDrafts
+        submitWrite(.full, immediate: true) {
+            try Self.writeAllShardsStrict(to: dir, workspace: workspace, docs: docs, sessions: sessions, drafts: drafts)
         }
-        let draftsCopy = settings.tempAIDrafts
-
-        // Bump all shard generations so any earlier queued async write on ioQueue is invalidated!
-        let wsGen = writeTracker.nextWorkspaceGen()
-        let docGen = writeTracker.nextDocumentsGen()
-        let sessGen = writeTracker.nextSessionsGen()
-        let tracker = writeTracker
-
-        ioQueue.sync {
-            let fm = FileManager.default
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
-            if tracker.isLatestWorkspaceGen(wsGen) {
-                try? Self.writeWorkspaceAtomically(workspace, to: dir.appendingPathComponent("workspace.json"))
-            }
-
-            if tracker.isLatestDocumentsGen(docGen) {
-                let docsDir = dir.appendingPathComponent("documents", isDirectory: true)
-                Self.writeDocumentBatch(dir: docsDir, docs: docsCopy, removedIds: [], indexEntries: docEntries)
-                // Clean up orphan .md shards whose doc IDs no longer exist (e.g. after rollback/permanent delete)
-                let validDocFiles = Set(docsCopy.map { "\($0.id.uuidString).md" })
-                if let existing = try? fm.contentsOfDirectory(at: docsDir, includingPropertiesForKeys: nil) {
-                    for f in existing where f.pathExtension == "md" && !validDocFiles.contains(f.lastPathComponent) {
-                        try? fm.removeItem(at: f)
-                    }
-                }
-            }
-
-            if tracker.isLatestSessionsGen(sessGen) {
-                let sessDir = dir.appendingPathComponent("ai_sessions", isDirectory: true)
-                Self.writeSessionBatch(dir: sessDir, sessions: sessionsCopy, removedIds: [], indexEntries: sessionEntries, drafts: draftsCopy)
-            }
-        }
+        guard writeFailures[.full] == nil else { return false }
+        acknowledgeWrite(.workspace)
+        acknowledgeWrite(.documents)
+        acknowledgeWrite(.sessions)
+        return true
     }
 
     /// Strict full-shard verification checking workspace.json + EVERY document .md body + EVERY AI session + drafts.
@@ -3409,6 +3297,11 @@ final class AppStore: ObservableObject {
     }
 
     private func loadFromDisk() -> DiskLoadOutcome {
+        do {
+            try WorkspaceRestoreTransaction.recoverIfNeeded(in: dataDirectoryURL)
+        } catch {
+            return .corrupted("上次恢复中断，自动回滚未完成。已保留回滚数据并进入只读保护。\(error.localizedDescription)")
+        }
         let fm = FileManager.default
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -3514,7 +3407,9 @@ final class AppStore: ObservableObject {
             fetchedAIModels = db.settings.cachedFetchedModels
             selectedDocumentId = activeDocuments.first?.id
 
-            writeAllShardsSync(to: dataDirectoryURL)
+            guard writeAllShardsSync(to: dataDirectoryURL) else {
+                return .corrupted("旧库升级写入失败，已保留原 database.json。")
+            }
 
             let fullVerified = verifyShardedDirectory(
                 at: dataDirectoryURL,

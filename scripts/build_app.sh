@@ -4,9 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "2.0.4")"
+APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
 APP_VERSION="${APP_VERSION#v}"
-APP_BUILD="${APP_BUILD:-36}"
+APP_BUILD="${APP_BUILD:-38}"
+[[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION 应为主版本.次版本.补丁版本" >&2; exit 1; }
 
 echo "▶ Building 拾光 · Looma v${APP_VERSION} (native SwiftUI macOS app)..."
 swift build -c release
@@ -182,5 +183,6 @@ cat > "$CONTENTS/Info.plist" << PLIST_EOF
 </plist>
 PLIST_EOF
 
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+codesign --force --sign - "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 echo "✅ Built native macOS app: $APP_DIR"

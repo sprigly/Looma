@@ -879,11 +879,15 @@ final class AIEngine: ObservableObject {
         panelMode = cavity == .none ? .quickCommand : .extendedSession
     }
 
+    // Leave the files in place during the short undo window. Backups only include
+    // buckets for sessions that still exist. Never clean up a re-created session.
+    private var finishSessionDeletion: (() -> Void)?
+
     func deleteSavedSession(_ sessionId: UUID, store: AppStore) {
+        guard !store.isStorageWriteLocked else { return }
         guard let idx = store.settings.savedAISessions.firstIndex(where: { $0.id == sessionId }) else { return }
         let removed = store.settings.savedAISessions.remove(at: idx)
         store.deleteAISessionShard(removed.id)
-        AIFileAttachmentService.deleteBucketAttachments(sessionId: removed.id, in: store.dataDirectoryPath)
 
         let wasActive = (activeSessionId == sessionId)
         if wasActive {
@@ -892,15 +896,29 @@ final class AIEngine: ObservableObject {
             panelMode = .quickCommand
         }
 
-        showDockNotice("已删除会话「\(removed.title)」", canUndo: true) { [weak self] s in
+        showDockNotice("已删除会话「\(removed.title)」", canUndo: true) { [weak self, weak store] s in
+            guard s === store, !s.isStorageWriteLocked,
+                  !s.settings.savedAISessions.contains(where: { $0.id == removed.id }) else {
+                self?.showDockNotice("会话已存在或工作区不可写，未覆盖当前内容", canUndo: false)
+                return
+            }
             s.settings.savedAISessions.insert(removed, at: min(idx, s.settings.savedAISessions.count))
             s.saveAISessionShard(removed.id)
-            if wasActive, let self {
+            if wasActive, let self, self.activeSessionId == nil {
                 self.activeSessionId = removed.id
                 let restoredCavity: AIDockCavity = removed.messages.isEmpty ? .none : .chat
                 self.cavity = restoredCavity
                 self.panelMode = restoredCavity == .none ? .quickCommand : .extendedSession
             }
+        }
+        finishSessionDeletion = { [weak store] in
+            guard let store, !store.isStorageWriteLocked,
+                  !store.settings.savedAISessions.contains(where: { $0.id == sessionId }) else { return }
+            let bucket = AIFileAttachmentService.bucketDirectoryURL(in: store.dataDirectoryPath, sessionId: sessionId)
+            guard FileManager.default.fileExists(atPath: bucket.path),
+                  (try? VersionedBackup.validateFile(bucket, within: store.dataDirectoryURL)) != nil,
+                  store.flushPendingWritesSync() else { return }
+            AIFileAttachmentService.deleteBucketAttachments(sessionId: sessionId, in: store.dataDirectoryPath)
         }
     }
 
@@ -908,6 +926,8 @@ final class AIEngine: ObservableObject {
 
     func showDockNotice(_ message: String, canUndo: Bool, undoAction: ((AppStore) -> Void)? = nil) {
         dockUndoDismissTask?.cancel()
+        finishSessionDeletion?()
+        finishSessionDeletion = nil
         undoActionClosure = undoAction
         withAnimation(DS.springSnappy) {
             dockUndoNotice = DockUndoNotice(message: message, canUndo: canUndo)
@@ -916,17 +936,13 @@ final class AIEngine: ObservableObject {
         dockUndoDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(DS.springSnappy) {
-                    self?.dockUndoNotice = nil
-                    self?.undoActionClosure = nil
-                }
-            }
+            self?.dismissDockNotice()
         }
     }
 
     func performDockUndo(store: AppStore) {
         dockUndoDismissTask?.cancel()
+        finishSessionDeletion = nil
         let action = undoActionClosure
         undoActionClosure = nil
         withAnimation(DS.springSnappy) {
@@ -937,6 +953,8 @@ final class AIEngine: ObservableObject {
 
     func dismissDockNotice() {
         dockUndoDismissTask?.cancel()
+        finishSessionDeletion?()
+        finishSessionDeletion = nil
         undoActionClosure = nil
         withAnimation(DS.springSnappy) {
             dockUndoNotice = nil
@@ -1433,11 +1451,12 @@ final class AIEngine: ObservableObject {
 
     func buildWeeklyReviewPrompt(store: AppStore) -> String {
         let cutoff = Date().addingTimeInterval(-7 * 86400)
-        let activeTasks = store.tasks.filter { !$0.isDeleted }
+        let activeTasks = scopedTasks(in: store, includeArchived: false)
         let completedRecent = activeTasks.filter { $0.column == .done && $0.updatedAt >= cutoff }
         let inProgress = activeTasks.filter { $0.column == .inProgress && !$0.isWaiting }
         let waiting = activeTasks.filter(\.isWaiting)
-        let recentIdeas = store.unconvertedIdeas.filter { $0.createdAt >= cutoff }
+        let recentIdeas = allowedScopeSets(in: store).allowIdeasAndSessions
+            ? store.unconvertedIdeas.filter { $0.createdAt >= cutoff } : []
 
         var lines: [String] = ["请基于我最近 7 天在拾光 · Looma 中的真实项目进展，帮我整理一份结构清爽、可直接复用的中文周报（包含：本周成果、进行中与阻塞风险、下周优先计划、灵感备忘），并在结尾询问是否需要直接存为 Markdown 文档："]
         lines.append("\n【近 7 天已完成任务（\(completedRecent.count) 项）】")
@@ -1617,9 +1636,10 @@ final class AIEngine: ObservableObject {
             runRealStreamingLLMRequest(
                 apiKey: apiKey,
                 attachedImages: attachedImages,
-                attachedFiles: attachedFiles,
-                attachedSelection: attachedSelection,
-                selectionSourceApp: selectionSource,
+                currentTurn: TurnAttachments(
+                    messageId: userMsg.id, files: attachedFiles,
+                    selection: attachedSelection, sourceApp: selectionSource
+                ),
                 store: store
             )
         } else {
@@ -1681,9 +1701,7 @@ final class AIEngine: ObservableObject {
     private func runRealStreamingLLMRequest(
         apiKey: String,
         attachedImages: [MountedImageAttachment] = [],
-        attachedFiles: [MountedFileAttachment] = [],
-        attachedSelection: String? = nil,
-        selectionSourceApp: String? = nil,
+        currentTurn: TurnAttachments,
         store: AppStore
     ) {
         let settings = store.settings
@@ -1739,37 +1757,24 @@ final class AIEngine: ObservableObject {
                     await self.compactCurrentContext(store: store, isAutomatic: true, focusNote: nil)
                 }
 
-                let (systemPrompt, baseHistory): (String, [APIHistoryTurn]) = await MainActor.run {
-                    (self.buildSystemPrompt(store: store), self.buildConversationHistoryForAPI(in: store))
+                try Task.checkCancellation()
+                let (systemPrompt, baseHistory): (String, [APIHistoryTurn]) = try await MainActor.run {
+                    guard self.activeSessionId == targetSessionId,
+                          self.activeMessages(in: store).last(where: { $0.role == .user })?.id == currentTurn.messageId else {
+                        throw NSError(domain: "LoomaAI", code: 409, userInfo: [
+                            NSLocalizedDescriptionKey: "对话已切换，已停止发送原会话内容。"
+                        ])
+                    }
+                    return (self.buildSystemPrompt(store: store), self.buildConversationHistoryForAPI(in: store, currentTurn: currentTurn))
                 }
                 var workingHistory = baseHistory
 
-                // Enrich the latest user turn with cross-app selection & dual-track image context (Vision OR Offline OCR)
+                // Text attachments are already included in the history token budget.
                 var visionFallbackAttachments: [MountedImageAttachment] = []
                 if let lastIdx = workingHistory.lastIndex(where: { $0.role == "user" }) {
-                    // Use the raw prompt cleanly when enriching with full current-turn files/selection/images
                     var enrichedText = workingHistory[lastIdx].text
                     var jpegBase64List: [String] = []
                     var ocrFallbackSections: [String] = []
-
-                    if let sel = attachedSelection, !sel.isEmpty, !enrichedText.contains("【划词选区") {
-                        let sourceTag = (selectionSourceApp ?? "").isEmpty ? "其他应用" : selectionSourceApp!
-                        enrichedText += "\n\n【用户划词选中的文本（来自 \(sourceTag)）】\n```\n\(sel)\n```"
-                    }
-
-                    for (fIdx, file) in attachedFiles.enumerated() {
-                        if enrichedText.contains("【已上传文件：\(file.fileName)") { continue }
-                        let body = file.extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let contentBlock = body.isEmpty
-                            ? "（该文件为非纯文本二进制格式，已归档保存于：\(file.relativePath)）"
-                            : body
-                        enrichedText += """
-
-
-                        【用户上传文件 #\(fIdx + 1)：\(file.fileName)（\(file.summaryBadge) · 已归档：\(file.relativePath)）】
-                        \(contentBlock)
-                        """
-                    }
 
                     for (idx, item) in attachedImages.enumerated() {
                         if item.resolvedUsesVision(for: settings.aiModelName, strategy: settings.aiImageDefaultStrategy) {
@@ -1802,7 +1807,7 @@ final class AIEngine: ObservableObject {
                         // Persist newly extracted OCR text on the user message so next turn remembers it too!
                         await MainActor.run {
                             self.mutateTargetMessages(sessionId: targetSessionId, store: store, save: false) { msgs in
-                                if let uIdx = msgs.lastIndex(where: { $0.role == .user }) {
+                                if let uIdx = msgs.firstIndex(where: { $0.id == currentTurn.messageId }) {
                                     let prev = msgs[uIdx].persistedContextAppendix ?? ""
                                     let merged = prev.isEmpty ? ocrJoined : (prev + "\n\n" + ocrJoined)
                                     msgs[uIdx].persistedContextAppendix = String(merged.prefix(6000))
@@ -2361,12 +2366,14 @@ final class AIEngine: ObservableObject {
             let recMgr = LiveScreenRecorderController.shared
             let screenCapOK = CGPreflightScreenCaptureAccess()
             let axOK = AXIsProcessTrusted()
+            let scope = allowedScopeSets(in: store)
             let currentPageDesc: String = {
                 switch store.selectedDestination {
                 case .dashboard: return "仪表盘 (dashboard)"
                 case .ideas: return "想法库 (ideas)"
                 case .documents:
-                    if let did = store.selectedDocumentId, let d = store.document(for: did) {
+                    if let did = store.selectedDocumentId, scope.restrictDocuments?.contains(did) != false,
+                       let d = store.document(for: did) {
                         return "文档库 (documents · 当前打开《\(d.title)》)"
                     }
                     return "文档库 (documents)"
@@ -2374,10 +2381,13 @@ final class AIEngine: ObservableObject {
                 case .archived: return "已归档项目 (archived)"
                 case .trash: return "最近删除 (trash)"
                 case .settings: return "偏好设置 → \(store.selectedSettingsTab)"
-                case .project(let pid): return "项目看板「\(store.project(for: pid)?.name ?? "未知")」"
+                case .project(let pid):
+                    guard scope.restrictProjects?.contains(pid) != false,
+                          let project = store.project(for: pid), !project.isDeleted else { return "项目看板" }
+                    return "项目看板「\(project.name)」"
                 }
             }()
-            let categories = store.availableProjectCategories.joined(separator: "、")
+            let categories = scope.restrictProjects == nil ? store.availableProjectCategories.joined(separator: "、") : "读取范围受限"
             let columnKeys = s.kanbanColumns.map(\.kind.rawValue).joined(separator: "|")
             let lastBackupStr = s.lastBackupDate.map { DateHelper.fullDateTime($0) } ?? "尚未备份"
             let retentionDesc = s.backupRetentionCount == 0 ? "不限份数" : "保留 \(s.backupRetentionCount) 份"
@@ -2528,7 +2538,29 @@ final class AIEngine: ObservableObject {
         """
     }
 
-    func buildConversationHistoryForAPI(in store: AppStore) -> [APIHistoryTurn] {
+    /// Full extracted text is request-local. The saved message keeps only its short appendix.
+    struct TurnAttachments: Sendable {
+        let messageId: UUID
+        let files: [MountedFileAttachment]
+        let selection: String?
+        let sourceApp: String?
+
+        var text: String {
+            var sections: [String] = []
+            if let selection, !selection.isEmpty {
+                let source = sourceApp.flatMap { $0.isEmpty ? nil : $0 } ?? "其他应用"
+                sections.append("【用户划词选中的文本（来自 \(source)）】\n```\n\(selection)\n```")
+            }
+            for (index, file) in files.enumerated() {
+                let body = file.extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let content = body.isEmpty ? "（非纯文本文件，已归档）" : body
+                sections.append("【用户上传文件 #\(index + 1)：\(file.fileName)（\(file.summaryBadge) · 已归档：\(file.relativePath)）】\n\(content)")
+            }
+            return sections.joined(separator: "\n\n")
+        }
+    }
+
+    func buildConversationHistoryForAPI(in store: AppStore, currentTurn: TurnAttachments? = nil) -> [APIHistoryTurn] {
         let msgs = activeMessages(in: store)
         let startIndex: Int
         if let lastDivider = msgs.lastIndex(where: { $0.isContextDivider }) {
@@ -2554,8 +2586,9 @@ final class AIEngine: ObservableObject {
                     pendingSystemReceiptHeader = nil
                 }
                 fullText += msg.content
-                if let app = msg.persistedContextAppendix?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
-                    fullText += "\n\n" + app
+                let appendix = currentTurn?.messageId == msg.id ? currentTurn?.text : msg.persistedContextAppendix
+                if let appendix, !appendix.isEmpty {
+                    fullText += "\n\n" + appendix
                 }
                 candidates.append((
                     APIHistoryTurn(role: "user", text: fullText),
@@ -3906,7 +3939,7 @@ final class AIEngine: ObservableObject {
             return """
             【全部非机密偏好设置清单】
             - 外观：\(s.appearance.label) (\(s.appearance.rawValue)) · 仪表盘模块：\(s.visibleModules.map(\.rawValue)) · 项目上限：\(s.dashboardProjectLimit)
-            - 左侧外显项：\(s.sidebarPinnedExtras.map(\.rawValue)) · 按分类分组：\(s.sidebarGroupProjectsByCategory) · 项目分类：\(store.availableProjectCategories)
+            - 左侧外显项：\(s.sidebarPinnedExtras.map(\.rawValue)) · 按分类分组：\(s.sidebarGroupProjectsByCategory) · 项目分类：\(scope.restrictProjects == nil ? store.availableProjectCategories : [])
             - 文档库阅读：大纲模式=\(s.documentOutlineMode.rawValue)（float/pinned/off），栏宽=\(s.documentReadingWidth.rawValue)（compact/standard/wide），衬线体=\(s.documentUseSerifFont)，目录折叠=\(s.isDocumentListCollapsed)，自动维护项目文档=\(s.autoProjectDocsEnabled)
             - 进行中任务的状态样式：\(s.taskProgressStyle.title)（\(s.taskProgressStyle.rawValue)）
             - 看板列：\(s.kanbanColumns.map { "\($0.kind.rawValue)=\($0.title)" }.joined(separator: ", "))
@@ -3933,6 +3966,22 @@ final class AIEngine: ObservableObject {
         var txId: UUID? = nil
         var dateBadge: String? = nil
         var confirmationItems: [ProposedChangeItem] = []
+    }
+
+    /// These operations search or mutate library-wide collections, even when a keyword is supplied.
+    private func needsLibraryScope(_ type: String, _ obj: [String: Any]) -> Bool {
+        let operation = (obj["operation"] as? String)?.lowercased()
+        switch type {
+        case "update_idea", "convert_idea_to_project", "soft_delete_idea",
+             "restore_trash", "restore_all_trash", "permanently_delete_trash", "empty_trash":
+            return true
+        case "manage_kanban_columns", "manage_project_category":
+            return operation == "remove" || operation == "delete" || operation == "rename"
+        case "manage_ai_session":
+            return operation == "open" || operation == "delete" || operation == "rename"
+        default:
+            return false
+        }
     }
 
     /// Executes a batch of synchronous Looma actions with unified permission, transaction,
@@ -3989,6 +4038,12 @@ final class AIEngine: ObservableObject {
                     )
                     continue
                 }
+            }
+
+            // Trash previews expose titles and counts before the normal execution gate.
+            if store.settings.aiReadScope != .fullLibraryIndex && needsLibraryScope(actionType, obj) {
+                out.failures.append("该操作涉及当前读取范围之外的数据，未执行。")
+                continue
             }
 
             // Guard irreversible / destructive actions when high-risk confirmation is active
@@ -4287,6 +4342,22 @@ final class AIEngine: ObservableObject {
         return store.activeDocuments
     }
 
+    private func scopedProjects(in store: AppStore, includeArchived: Bool) -> [Project] {
+        let projects = includeArchived ? store.activeProjects + store.archivedProjects : store.activeProjects
+        guard let allowed = allowedScopeSets(in: store).restrictProjects else { return projects }
+        return projects.filter { allowed.contains($0.id) }
+    }
+
+    private func scopedTasks(in store: AppStore, projectName: String = "", includeArchived: Bool = true) -> [TaskCard] {
+        let allowed = allowedScopeSets(in: store).restrictProjects
+        let ids = Set(store.projects.lazy.filter {
+            !$0.isDeleted && (includeArchived || !$0.isArchived)
+                && allowed?.contains($0.id) != false
+                && (projectName.isEmpty || $0.name.caseInsensitiveCompare(projectName) == .orderedSame)
+        }.map(\.id))
+        return store.tasks.filter { !$0.isDeleted && ids.contains($0.projectId) }
+    }
+
     private func scopedDocumentNotFoundMessage(action: String, keyword: String, store: AppStore) -> String {
         let visible = scopedActiveDocuments(in: store)
         if store.settings.aiReadScope != .fullLibraryIndex {
@@ -4318,6 +4389,9 @@ final class AIEngine: ObservableObject {
         if store.isStorageWriteLocked && !["navigate_to", "manage_pins", "trigger_app_action"].contains(type) {
             return .failed(reason: "当前资料库为只读")
         }
+        if store.settings.aiReadScope != .fullLibraryIndex && needsLibraryScope(type, obj) {
+            return .failed(reason: "该操作涉及当前读取范围之外的数据，未执行。")
+        }
 
         func invalidColumn() -> ActionExecutionOutcome {
             let available = store.settings.kanbanColumns.map(\.kind.rawValue).joined(separator: "/")
@@ -4333,11 +4407,7 @@ final class AIEngine: ObservableObject {
 
         func targetTask(_ title: String) -> TaskCard? {
             let name = firstNonEmptyString(["project_name", "project"], in: obj)
-            let projects = store.projects.filter {
-                !$0.isDeleted && (name.isEmpty || $0.name.caseInsensitiveCompare(name) == .orderedSame)
-            }
-            let projectIds = Set(projects.map(\.id))
-            let scoped = store.tasks.filter { !$0.isDeleted && projectIds.contains($0.projectId) }
+            let scoped = scopedTasks(in: store, projectName: name)
             if let raw = obj["task_id"] as? String {
                 return scoped.first { $0.id == UUID(uuidString: raw) }
             }
@@ -4420,7 +4490,7 @@ final class AIEngine: ObservableObject {
         case "update_project":
             let name = firstNonEmptyString(["project_name", "project", "name"], in: obj)
             guard let proj = findProject(named: name, store: store, includeArchived: true) else {
-                let candidates = (store.activeProjects + store.archivedProjects).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                let candidates = scopedProjects(in: store, includeArchived: true).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                 return .failed(reason: "update_project 未找到项目「\(name)」。当前项目：\(candidates.isEmpty ? "（无）" : candidates)")
             }
             let newName = obj["new_name"] as? String
@@ -4434,7 +4504,7 @@ final class AIEngine: ObservableObject {
         case "pin_project":
             let name = firstNonEmptyString(["project_name", "project", "name"], in: obj)
             guard let proj = findProject(named: name, store: store, includeArchived: false) else {
-                let candidates = store.activeProjects.prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                let candidates = scopedProjects(in: store, includeArchived: false).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                 return .failed(reason: "pin_project 未找到进行中项目「\(name)」。可用项目：\(candidates.isEmpty ? "（无）" : candidates)")
             }
             let wantPin = (obj["pinned"] as? Bool) ?? !proj.isPinned
@@ -4446,7 +4516,7 @@ final class AIEngine: ObservableObject {
         case "archive_project":
             let name = firstNonEmptyString(["project_name", "project", "name"], in: obj)
             guard let proj = findProject(named: name, store: store, includeArchived: true) else {
-                let candidates = (store.activeProjects + store.archivedProjects).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                let candidates = scopedProjects(in: store, includeArchived: true).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                 return .failed(reason: "archive_project 未找到项目「\(name)」。可用项目：\(candidates.isEmpty ? "（无）" : candidates)")
             }
             let wantArchived = (obj["archived"] as? Bool) ?? !proj.isArchived
@@ -4458,7 +4528,7 @@ final class AIEngine: ObservableObject {
         case "soft_delete_project":
             let name = firstNonEmptyString(["project_name", "project", "name"], in: obj)
             guard let proj = findProject(named: name, store: store, includeArchived: true) else {
-                let candidates = (store.activeProjects + store.archivedProjects).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                let candidates = scopedProjects(in: store, includeArchived: true).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                 return .failed(reason: "soft_delete_project 未找到项目「\(name)」。可用项目：\(candidates.isEmpty ? "（无）" : candidates)")
             }
             store.softDeleteProject(proj.id, recordUndo: false)
@@ -4492,20 +4562,21 @@ final class AIEngine: ObservableObject {
             let resolvedProj: Project?
             if !projName.isEmpty {
                 guard let exactOrFuzzy = findProject(named: projName, store: store, includeArchived: false) else {
-                    let candidates = store.activeProjects.prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                    let candidates = scopedProjects(in: store, includeArchived: false).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                     return .failed(reason: "add_task 未找到进行中项目「\(projName)」（拒绝误建到无关项目）。可用项目：\(candidates.isEmpty ? "（暂无项目，请先 create_project）" : candidates)")
                 }
                 resolvedProj = exactOrFuzzy
             } else {
-                let currentOpenProj: Project? = {
-                    if let sid = scopedProjectId { return store.project(for: sid) }
-                    if case .project(let pid) = store.selectedDestination { return store.project(for: pid) }
+                let available = scopedProjects(in: store, includeArchived: false)
+                let currentId: UUID? = {
+                    if let sid = scopedProjectId { return sid }
+                    if case .project(let pid) = store.selectedDestination { return pid }
                     return nil
                 }()
-                resolvedProj = currentOpenProj ?? store.activeProjects.first
+                resolvedProj = available.first { $0.id == currentId } ?? (available.count == 1 ? available.first : nil)
             }
             guard let proj = resolvedProj else {
-                return .failed(reason: "add_task 失败：当前没有任何进行中项目，请先用 create_project 新建项目")
+                return .failed(reason: "add_task 无法唯一确定当前读取范围内的进行中项目。请先用 @ 挂载目标项目或明确指定 project_name。")
             }
             let requested = obj["column"] ?? store.settings.defaultTaskColumn.rawValue
             guard let col = column(requested as? String) else { return invalidColumn() }
@@ -5338,7 +5409,7 @@ final class AIEngine: ObservableObject {
             case "project":
                 let pName = firstNonEmptyString(["project_name", "project", "name"], in: obj)
                 guard let proj = findProject(named: pName, store: store, includeArchived: true) else {
-                    let candidates = (store.activeProjects + store.archivedProjects).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
+                    let candidates = scopedProjects(in: store, includeArchived: true).prefix(8).map { "「\($0.name)」" }.joined(separator: "、")
                     return .failed(reason: "navigate_to(project) 未找到项目「\(pName)」。可用项目：\(candidates.isEmpty ? "（无）" : candidates)")
                 }
                 withAnimation(DS.springSnappy) {
@@ -5355,7 +5426,7 @@ final class AIEngine: ObservableObject {
     }
 
     private func findProject(named keyword: String, store: AppStore, includeArchived: Bool) -> Project? {
-        let pool = includeArchived ? (store.activeProjects + store.archivedProjects) : store.activeProjects
+        let pool = scopedProjects(in: store, includeArchived: includeArchived)
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return nil }
         let exact = pool.filter { $0.name.caseInsensitiveCompare(kw) == .orderedSame }
@@ -5403,8 +5474,9 @@ final class AIEngine: ObservableObject {
         }
 
         if isOfflineReadOnlyQuery(trimmed) {
-            let todayList = store.todayFollowUpTasks
-            let activeTasks = store.tasks.filter { !$0.isDeleted }
+            let activeTasks = scopedTasks(in: store, includeArchived: false)
+            let todayList = activeTasks.filter { $0.column != .done && $0.isDueOrOverdue }
+                .sorted { ($0.followUpDate ?? .distantFuture) < ($1.followUpDate ?? .distantFuture) }
             let doneCount = activeTasks.filter { $0.column == .done }.count
             let pendingCount = activeTasks.count - doneCount
 
@@ -5543,7 +5615,34 @@ final class AIEngine: ObservableObject {
             appendMessage(AIMessage(role: .assistant, content: message), in: store)
             return
         }
+        // A user may have unmounted a project or changed scope since the preview was built.
+        let scope = allowedScopeSets(in: store)
+        func canChangeTask(_ id: UUID) -> Bool {
+            guard let task = store.task(for: id), !task.isDeleted else { return false }
+            return scope.restrictProjects?.contains(task.projectId) != false
+        }
         for item in selected {
+            let allowed: Bool
+            switch item.action {
+            case .softDeleteProject(let pid), .createTasks(let pid, _):
+                allowed = scope.restrictProjects?.contains(pid) != false
+            case .softDeleteDocument(let did):
+                allowed = scope.restrictDocuments?.contains(did) != false
+            case .softDeleteTasks(let ids):
+                allowed = ids.allSatisfy(canChangeTask)
+            case .moveTaskColumn(let tid, _, _), .updateTaskFollowUp(let tid, _, _):
+                allowed = canChangeTask(tid)
+            case .emptyTrash, .permanentlyDeleteTrash:
+                allowed = store.settings.aiReadScope == .fullLibraryIndex && store.settings.aiFullAccessEnabled
+            case .addMCPServer:
+                allowed = store.settings.aiFullAccessEnabled
+            case .restoreBackup:
+                allowed = false // Validated separately above.
+            }
+            guard allowed else {
+                store.showToast(message: "当前权限或读取范围已变化，未执行操作。", accent: .warning)
+                return
+            }
             if case .moveTaskColumn(_, let column, _) = item.action, !store.settings.hasTaskColumn(column) {
                 store.showToast(message: "目标列已从看板删除", detail: "请取消勾选此项后再确认", accent: .warning)
                 return
@@ -5877,7 +5976,7 @@ final class AIEngine: ObservableObject {
     func findMatchingTask(in prompt: String, store: AppStore) -> TaskCard? {
         let query = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return nil }
-        let activeTasks = store.tasks.filter { !$0.isDeleted }
+        let activeTasks = scopedTasks(in: store)
 
         // 1. Exact title match
         if let exact = activeTasks.first(where: { $0.title.caseInsensitiveCompare(query) == .orderedSame }) {

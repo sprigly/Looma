@@ -8,7 +8,7 @@ import Foundation
 /// - Project moved to trash → its document follows into trash; restored → document restored;
 ///   permanently deleted → document permanently removed.
 /// - Content below `## 我的笔记` is preserved verbatim across rewrites.
-/// - Writes happen OUTSIDE undo transactions and never bump `mutationEpoch`, so undo stays precise.
+/// - Generated documents are saved outside undo transactions.
 extension AppStore {
     /// Active (non-deleted) auto document for a project, if any.
     func autoProjectDocument(for projectId: UUID) -> MarkdownDocument? {
@@ -74,7 +74,6 @@ extension AppStore {
 
             let idea = ideas.first { !$0.isDeleted && ($0.convertedProjectId == p.id || $0.id == p.originIdeaId) }
             let linked = p.linkedDocumentIds.compactMap { docsById[$0] }.filter { $0.autoProjectId == nil }
-            let existingContent = existingIdx.map { docs[$0].content }
             let head = ProjectDocGenerator.renderHead(ProjectDocGenerator.Input(
                 project: p,
                 tasks: liveTasksByProject[p.id] ?? [],
@@ -96,8 +95,9 @@ extension AppStore {
                     docs[i].title = title
                     touched = true
                 }
-                if ProjectDocGenerator.existingHead(of: docs[i].content) != head {
-                    docs[i].content = ProjectDocGenerator.compose(head: head, existing: existingContent)
+                let updated = ProjectDocGenerator.compose(head: head, existing: docs[i].content)
+                if docs[i].content != updated {
+                    docs[i].content = updated
                     touched = true
                 }
                 if touched {
@@ -136,7 +136,6 @@ extension AppStore {
         let removedSet = Set(removed)
         for id in dirty where !removedSet.contains(id) { saveDocumentShard(id) }
         for id in removed { deleteDocumentShard(id) }
-        if !settings.hasPendingChanges { settings.hasPendingChanges = true }
         return dirty.count + removed.count
     }
 }

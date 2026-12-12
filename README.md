@@ -7,7 +7,7 @@
 一款 **100% 原生 macOS**、**零第三方依赖**、**本地优先**的个人想法收集、项目跟进、Markdown 知识库与跨应用液态玻璃 AI 副驾。
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple&logoColor=white)](https://github.com/sprigly/Looma/releases)
-[![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white)](Package.swift)
+[![Swift 6.0+](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](Package.swift)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-16A34A)](#二核心优势为什么选择-拾光--looma)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3B82F6)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/sprigly/Looma?color=6366F1)](https://github.com/sprigly/Looma/releases)
@@ -123,7 +123,7 @@
 5. **纯本地自动项目文档（零 Token 成本）**
    - 无需消耗任何 AI 额度，系统自动为每个项目实时维护结构化总览文档（项目摘要、完成进度、按列任务、实质备注提取、按天时间线、自动健康检查），同时原样保留你在 `## 我的笔记` 下的所有手写内容。
 6. **高扩展性与开源透明**
-   - 支持跨语言外部本地扩展（Python / Shell / Node.js / Swift 均可，只需一个 `manifest.json`）及外部 **MCP（stdio / Streamable HTTP）** 服务接入；附带 **81 项自动化回归测试**，每次发版均可本地一键复验。
+   - 支持跨语言外部本地扩展（Python / Shell / Node.js / Swift 均可，只需一个 `manifest.json`）及外部 **MCP（stdio / Streamable HTTP）** 服务接入；可用 Swift Testing 在本地运行回归测试。
 
 ---
 
@@ -141,12 +141,14 @@
 
 ### 方式二：从源码本地编译与运行
 
+构建需要 Swift 6.0 或更高版本的工具链。项目使用 Swift 5 语言模式。
+
 ```bash
 # 1. 克隆仓库
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. 运行全部自动化测试（81 项 Swift Testing 安全与回归测试）
+# 2. 运行全部自动化测试
 swift test
 
 # 3. 编译 Release 原生应用（输出至 build/拾光 · Looma.app）
@@ -204,6 +206,7 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 - **对比预览 + 恢复前保护 + 原子校验**：恢复前可视化对比新增/修改/找回条目，自动创建恢复前安全快照，所有分片与附件全部写入并回读验证通过后才提交切换。
 
 ### 4.8 GitHub 版本检测与一键更新
+- 在「设置 → 关于 → 更新记录」查看已安装版本的修复内容，也可查阅[更新记录](CHANGELOG.md)。
 - **自动 & 手动双入口**：支持启动时静默检测 GitHub Releases（可在「设置 → 关于」随时开关），也可随时在 **设置 → 关于**、侧边栏版本号或系统菜单栏「拾光 · Looma → 检查更新…」手动检查。
 - **由你决定是否升级**：发现新版本时以原生 Markdown 富文本展示完整发布说明，支持 **「立即更新」**（应用内静默下载 DMG、校验签名并暂存新版，就绪后点击 **「立即重启并更新」** 自动原子替换并重启；无写入权限时自动回退打开 DMG）、**「跳过此版本」**（后续仅在出现更高版本时再提醒，随时可在关于页取消跳过）与 **「稍后提醒」**。
 

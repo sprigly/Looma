@@ -195,34 +195,37 @@ enum ProjectDocGenerator {
         return st
     }
 
-    /// Generated part of an existing document = everything up to and including the first `## 我的笔记` line.
-    /// Searches forward so that even if a user writes another `## 我的笔记` inside their own notes,
-    /// none of their notes are ever discarded.
+    /// Only the divider immediately after the generated checks can start the notes.
+    /// A renamed heading must not make a second heading inside the notes the new boundary.
     static func existingHead(of content: String) -> String? {
-        let marker = "\n" + userNotesHeading
-        var searchStart = content.startIndex
-        while let range = content.range(of: marker, range: searchStart..<content.endIndex) {
-            let after = range.upperBound
-            if after == content.endIndex || content[after] == "\n" || content[after] == "\r" {
-                return String(content[..<range.lowerBound]) + marker
+        guard let checks = content.range(of: "## 7. 自动检查（规则判断）") else { return nil }
+        var lines = content[checks.upperBound...].split(
+            omittingEmptySubsequences: false, whereSeparator: \.isNewline
+        ).makeIterator()
+        while let line = lines.next() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("- ") { continue }
+            guard trimmed == "---" else { return nil }
+            while let heading = lines.next() {
+                let text = heading.trimmingCharacters(in: .whitespaces)
+                if text.isEmpty { continue }
+                guard text == userNotesHeading else { return nil }
+                return String(content[..<heading.endIndex])
             }
-            searchStart = after
+            break
         }
         return nil
     }
 
-    /// Raw user-written tail after the `## 我的笔记` line (kept byte-for-byte, so typing is never disturbed).
     static func userTail(of content: String) -> String? {
         guard let head = existingHead(of: content) else { return nil }
         return String(content.dropFirst(head.count))
     }
 
-    /// Full document = freshly generated head + the user's preserved notes (or a placeholder).
     static func compose(head: String, existing: String?) -> String {
-        if let existing, let tail = userTail(of: existing) {
-            return head + tail
-        }
-        return head + "\n\n" + userNotesPlaceholder + "\n"
+        guard let existing else { return head + "\n\n" + userNotesPlaceholder + "\n" }
+        guard let tail = userTail(of: existing) else { return existing }
+        return head + tail
     }
 
     // MARK: - Render

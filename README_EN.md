@@ -7,7 +7,7 @@
 A **100% native macOS**, **zero-dependency**, **local-first** workspace combining rapid idea capture, low-friction project tracking, plain-text Markdown knowledge management, and a cross-app Liquid Glass AI copilot.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple&logoColor=white)](https://github.com/sprigly/Looma/releases)
-[![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white)](Package.swift)
+[![Swift 6.0+](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](Package.swift)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-16A34A)](#2-why-looma-key-advantages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3B82F6)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/sprigly/Looma?color=6366F1)](https://github.com/sprigly/Looma/releases)
@@ -123,7 +123,7 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 5. **Zero-Cost Auto-Synced Project Documentation**
    - A fast, deterministic local engine keeps a clean Markdown overview document in sync with each project's status, tasks, substantive remarks, timelines, and health checks—consuming zero AI quota.
 6. **Extensible & Auditable**
-   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Backed by **81 automated Swift Testing regression tests**.
+   - Drop any local script (`Python`, `Shell`, `Node.js`, `Swift`) with a `manifest.json` into `extensions/` to add custom commands and hotkeys, or connect external **MCP** servers (`stdio` & `Streamable HTTP`). Run the regression suite locally with Swift Testing.
 
 ---
 
@@ -141,12 +141,14 @@ When juggling multiple side projects, workstreams, or research threads, six dail
 
 ### Option B: Build, Test, and Package Locally
 
+Use the Swift 6.0 or newer toolchain. The targets use Swift 5 language mode.
+
 ```bash
 # 1. Clone the repository
 git clone https://github.com/sprigly/Looma.git
 cd Looma
 
-# 2. Run the full automated safety & regression test suite (81 Swift Testing cases)
+# 2. Run the full automated safety & regression test suite
 swift test
 
 # 3. Build the Release .app bundle (outputs build/拾光 · Looma.app)
@@ -203,6 +205,7 @@ cp -R "build/拾光 · Looma.app" "/Applications/拾光 · Looma.app"
 - Visual pre-restore diff inspector, automatic pre-restore safety snapshots, and verified atomic disk writes before updating live memory.
 
 ### 4.8 GitHub Release Update Checker
+- View fixes for the installed version in **Settings → About → Update History** or see the [changelog in Chinese](CHANGELOG.md).
 - Automatically checks GitHub Releases on launch (toggleable in **Settings → About**) or manually anytime from **Settings → About**, the sidebar version badge, or the macOS menu bar (*Looma → Check for Updates…*).
 - When a new version is found, review Markdown-rendered release notes and choose **Update Now** (downloads and silently verifies/stages the new app bundle so clicking **Restart & Update** atomically replaces and relaunches Looma—falling back cleanly to opening the DMG if the install folder isn't writable), **Skip This Version**, or **Remind Later**.
 

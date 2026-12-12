@@ -174,7 +174,7 @@ enum AppUpdateService {
     }
 
     /// Validates that a `.app` bundle matches Looma's bundle identifier, executable, and optional strict codesign.
-    static func validateAppBundle(at appURL: URL, verifyCodeSign: Bool = true) throws {
+    static func validateAppBundle(at appURL: URL, verifyCodeSign: Bool = true, expectedVersion: String? = nil) throws {
         let fm = FileManager.default
         let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let plistData = try? Data(contentsOf: infoPlistURL),
@@ -188,6 +188,9 @@ enum AppUpdateService {
         }
         guard execName == expectedExecutableName else {
             throw AppUpdateError.invalidAppBundle("可执行文件名不匹配（\(execName)）")
+        }
+        if let expectedVersion, (plist["CFBundleShortVersionString"] as? String) != expectedVersion {
+            throw AppUpdateError.invalidAppBundle("安装包版本与所选版本 \(expectedVersion) 不一致")
         }
         let execURL = appURL.appendingPathComponent("Contents/MacOS/\(execName)")
         guard fm.isExecutableFile(atPath: execURL.path) else {
@@ -205,7 +208,8 @@ enum AppUpdateService {
     /// into a same-filesystem staging folder next to `targetAppURL`, strips quarantine, and cleanly unmounts the DMG.
     static func stageAppFromDMG(
         dmgURL: URL,
-        targetAppURL: URL
+        targetAppURL: URL,
+        expectedVersion: String
     ) throws -> (stagedAppURL: URL, stagingDirURL: URL) {
         let fm = FileManager.default
         let mountDir = fm.temporaryDirectory.appendingPathComponent("looma-mount-\(UUID().uuidString)", isDirectory: true)
@@ -229,7 +233,7 @@ enum AppUpdateService {
             throw AppUpdateError.invalidAppBundle("DMG 内未找到 .app 应用包")
         }
 
-        try validateAppBundle(at: mountedAppURL, verifyCodeSign: true)
+        try validateAppBundle(at: mountedAppURL, expectedVersion: expectedVersion)
 
         let targetParent = targetAppURL.deletingLastPathComponent()
         let stagingDir = targetParent.appendingPathComponent(".looma-update-stage-\(UUID().uuidString)", isDirectory: true)
@@ -246,7 +250,7 @@ enum AppUpdateService {
         _ = runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", stagedAppURL.path])
 
         do {
-            try validateAppBundle(at: stagedAppURL, verifyCodeSign: true)
+            try validateAppBundle(at: stagedAppURL, expectedVersion: expectedVersion)
         } catch {
             try? fm.removeItem(at: stagingDir)
             throw error
@@ -542,6 +546,8 @@ final class AppUpdateManager: ObservableObject {
     private var downloadSession: URLSession?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var downloadDelegate: UpdateDownloadDelegate?
+    private var downloadID: UUID?
+    private var downloadRelease: GitHubReleaseInfo?
 
     var availableRelease: GitHubReleaseInfo? {
         if case .available(let release) = status {
@@ -591,6 +597,7 @@ final class AppUpdateManager: ObservableObject {
     }
 
     func checkForUpdates(store: AppStore, manual: Bool) async {
+        guard !isApplyingUpdateRestart else { return }
         activeCheckTask?.cancel()
 
         if manual {
@@ -611,14 +618,20 @@ final class AppUpdateManager: ObservableObject {
 
                 if let release = latest,
                    AppUpdateService.isNewerVersion(release.normalizedVersion, than: currentVersion) {
+                    if let previous = self.downloadRelease,
+                       previous.normalizedVersion != release.normalizedVersion || previous.dmgAsset != release.dmgAsset {
+                        self.cancelDownloadAndCleanStage()
+                    } else if case .readyToRestart(_, _, _, let version) = self.downloadState,
+                              version != release.displayVersion {
+                        self.cancelDownloadAndCleanStage()
+                    }
                     self.status = .available(release)
                     if manual || !self.isSkipped(release, in: store.settings) {
-                        if !self.isReadyToRestart {
-                            self.downloadState = .idle
-                        }
                         self.presentedRelease = release
                     }
                 } else {
+                    self.cancelDownloadAndCleanStage()
+                    self.presentedRelease = nil
                     self.status = .upToDate(checkedAt: now)
                     if manual {
                         store.showToast(
@@ -680,6 +693,9 @@ final class AppUpdateManager: ObservableObject {
         }
 
         cancelDownloadAndCleanStage()
+        let id = UUID()
+        downloadID = id
+        downloadRelease = release
         downloadState = .downloading(progress: 0, downloadedBytes: 0, totalBytes: asset.size)
 
         let safeName = sanitizeDMGFileName(asset.name, fallbackVersion: release.normalizedVersion)
@@ -692,7 +708,7 @@ final class AppUpdateManager: ObservableObject {
             expectedSize: asset.size,
             onProgress: { [weak self] downloaded, total in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.downloadID == id, case .downloading = self.downloadState else { return }
                     let effectiveTotal = total > 0 ? total : asset.size
                     let ratio = effectiveTotal > 0 ? min(1.0, max(0.0, Double(downloaded) / Double(effectiveTotal))) : 0
                     self.downloadState = .downloading(
@@ -704,7 +720,10 @@ final class AppUpdateManager: ObservableObject {
             },
             onCompletion: { [weak self] result in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.downloadID == id else {
+                        try? FileManager.default.removeItem(at: tempDownloadDir)
+                        return
+                    }
                     self.activeDownloadTask = nil
                     self.downloadSession?.finishTasksAndInvalidate()
                     self.downloadSession = nil
@@ -712,7 +731,7 @@ final class AppUpdateManager: ObservableObject {
 
                     switch result {
                     case .success(let downloadedDMGURL):
-                        await self.prepareStagedBundle(from: downloadedDMGURL, safeFileName: safeName, release: release)
+                        await self.prepareStagedBundle(from: downloadedDMGURL, safeFileName: safeName, release: release, id: id)
                     case .failure(let err):
                         try? FileManager.default.removeItem(at: tempDownloadDir)
                         if (err as NSError).code == NSURLErrorCancelled {
@@ -737,7 +756,7 @@ final class AppUpdateManager: ObservableObject {
         task.resume()
     }
 
-    private func prepareStagedBundle(from tempDMGURL: URL, safeFileName: String, release: GitHubReleaseInfo) async {
+    private func prepareStagedBundle(from tempDMGURL: URL, safeFileName: String, release: GitHubReleaseInfo, id: UUID) async {
         downloadState = .preparing("正在校验签名并解压新版应用…")
 
         let targetAppURL = AppUpdateService.resolveWritableInstallTarget()
@@ -768,13 +787,21 @@ final class AppUpdateManager: ObservableObject {
                 try? FileManager.default.removeItem(at: tempDMGURL.deletingLastPathComponent())
             }
             do {
-                let staged = try AppUpdateService.stageAppFromDMG(dmgURL: tempDMGURL, targetAppURL: targetAppURL)
+                let staged = try AppUpdateService.stageAppFromDMG(
+                    dmgURL: tempDMGURL, targetAppURL: targetAppURL, expectedVersion: release.normalizedVersion
+                )
                 return .success(staged)
             } catch {
                 return .failure(error)
             }
         }.value
 
+        guard downloadID == id else {
+            if case .success(let staged) = stagingResult {
+                try? FileManager.default.removeItem(at: staged.stagingDirURL)
+            }
+            return
+        }
         switch stagingResult {
         case .success(let staged):
             downloadState = .readyToRestart(
@@ -791,18 +818,32 @@ final class AppUpdateManager: ObservableObject {
     /// Saves all workspace data, dismisses any blocking modal sheet, spawns the atomic
     /// swap-and-relaunch helper, and cleanly terminates the current process.
     func restartAndApplyUpdate(store: AppStore) {
-        guard case .readyToRestart(let stagedAppURL, let targetAppURL, let stagingDirURL, _) = downloadState else {
+        guard !isApplyingUpdateRestart,
+              case .readyToRestart(let stagedAppURL, let targetAppURL, let stagingDirURL, let version) = downloadState else {
             return
         }
-        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
-            downloadState = .failed("暂存的新版本文件已失效，请重新下载更新。")
+        guard [availableRelease, presentedRelease, downloadRelease].compactMap({ $0 }).allSatisfy({ $0.displayVersion == version }) else {
+            cancelDownloadAndCleanStage()
+            downloadState = .failed("暂存版本已变化，请重新下载更新。")
             return
         }
-
         // Persist all live workspace state strictly before restarting
         store.syncProjectDocuments()
-        store.saveToDisk(immediate: true)
-        store.saveSecretsToDisk(immediate: true)
+        guard store.flushPendingWritesSync() else {
+            presentedRelease = nil
+            store.showToast(message: "本地数据尚未保存，已取消重启", detail: store.storageWriteError ?? store.storageLoadError, accent: .warning)
+            return
+        }
+        // A deferred restart may happen long after the original staging checks.
+        do {
+            let expected = downloadRelease?.normalizedVersion ?? (version.hasPrefix("v") ? String(version.dropFirst()) : version)
+            try AppUpdateService.validateAppBundle(at: stagedAppURL, expectedVersion: expected)
+        } catch {
+            cancelDownloadAndCleanStage()
+            downloadState = .failed("暂存的新版本校验失败，请重新下载更新。\(error.localizedDescription)")
+            return
+        }
+        activeCheckTask?.cancel()
 
         // Dismiss SwiftUI sheet and any attached AppKit modal sheets FIRST,
         // because AppKit blocks NSApp.terminate(nil) while a window has an attachedSheet!
@@ -818,6 +859,11 @@ final class AppUpdateManager: ObservableObject {
             // Give AppKit one short animation beat to finish detaching the sheet
             try? await Task.sleep(nanoseconds: 160_000_000)
             guard let self else { return }
+            guard store.flushPendingWritesSync() else {
+                self.isApplyingUpdateRestart = false
+                store.showToast(message: "保存失败，已取消重启", detail: store.storageWriteError, accent: .warning)
+                return
+            }
             do {
                 try AppUpdateService.launchSwapAndRelaunchHelper(
                     oldPID: ProcessInfo.processInfo.processIdentifier,
@@ -839,6 +885,7 @@ final class AppUpdateManager: ObservableObject {
     }
 
     func cancelDownload() {
+        downloadID = nil
         activeDownloadTask?.cancel()
         activeDownloadTask = nil
         downloadSession?.invalidateAndCancel()
@@ -851,6 +898,7 @@ final class AppUpdateManager: ObservableObject {
 
     func cancelDownloadAndCleanStage() {
         cancelDownload()
+        downloadRelease = nil
         if case .readyToRestart(_, _, let stagingDirURL, _) = downloadState {
             try? FileManager.default.removeItem(at: stagingDirURL)
         }

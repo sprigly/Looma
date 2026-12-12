@@ -212,7 +212,6 @@ struct AboutView: View {
                         }
 
                         Button {
-                            updateManager.downloadState = .idle
                             updateManager.presentedRelease = release
                         } label: {
                             Label("立即更新", systemImage: "arrow.down.circle.fill")

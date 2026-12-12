@@ -1325,8 +1325,7 @@ enum BackupService {
     }
 
     /// Writes an atomic, integrity-verified pre-restore safety snapshot before overwriting the workspace.
-    /// Always saves inside `<dataDirectoryURL>/pre_restore_snapshots/` AND mirrors into `localBackupFolderPath`
-    /// if configured and writable.
+    /// Always saves in the workspace. Only an enabled local backup target may receive a mirror.
     static func createPreRestoreSafetySnapshot(
         database: PersistedDatabase,
         settings: AppSettings,
@@ -1363,12 +1362,21 @@ enum BackupService {
             throw NSError(domain: "LoomaBackup", code: 500, userInfo: [NSLocalizedDescriptionKey: "恢复前安全快照校验失败，已中止覆盖"])
         }
 
-        // Mirror copy into configured local/sync backup folder (e.g. Aliyun Drive / iCloud) if writable
-        if !syncPath.isEmpty, fm.isWritableFile(atPath: syncPath) {
+        // Other providers may retain a previous folder path in preferences.
+        if settings.backupEnabled, settings.backupProvider == .localFolder,
+           !syncPath.isEmpty, fm.isWritableFile(atPath: syncPath) {
             let mirrorURL = URL(fileURLWithPath: syncPath, isDirectory: true).appendingPathComponent(fileName)
-            try? built.payload.write(to: mirrorURL, options: [.atomic])
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mirrorURL.path)
-            return mirrorURL
+            if mirrorURL.standardizedFileURL == primaryURL.standardizedFileURL { return primaryURL }
+            do {
+                try LocalFileExchange.publish(to: mirrorURL, replacing: false) { temporary in
+                    try fm.copyItem(at: primaryURL, to: temporary)
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+                    guard try Data(contentsOf: temporary) == verified else { throw CocoaError(.fileReadCorruptFile) }
+                }
+                return mirrorURL
+            } catch {
+                return primaryURL
+            }
         }
         return primaryURL
     }

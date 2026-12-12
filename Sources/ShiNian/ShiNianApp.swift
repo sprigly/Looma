@@ -66,14 +66,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
         guard !isFinishingQuitBackup else { return .terminateLater }
-        let needsQuitBackup = MainActor.assumeIsolated { () -> Bool in
+        let quit = MainActor.assumeIsolated { () -> NSApplication.TerminateReply in
             let store = AppStore.shared
             store.syncProjectDocuments()
-            store.saveToDisk(immediate: true)
-            store.saveSecretsToDisk(immediate: true)
-            return store.shouldPerformQuitBackup
+            if !store.isStorageWriteLocked && !store.flushPendingWritesSync() {
+                let alert = NSAlert()
+                alert.alertStyle = .critical
+                alert.messageText = "部分更改未能保存"
+                alert.informativeText = (store.storageWriteError ?? "") + "\n直接退出将丢失尚未保存的更改。"
+                alert.addButton(withTitle: "取消退出")
+                alert.addButton(withTitle: "仍然退出")
+                if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
+            }
+            return store.shouldPerformQuitBackup ? .terminateLater : .terminateNow
         }
-        guard needsQuitBackup else { return .terminateNow }
+        guard quit == .terminateLater else { return quit }
 
         isFinishingQuitBackup = true
         Task { @MainActor in
@@ -100,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             GlobalHotkeyManager.shared.unregisterAll()
+            AIEngine.shared.dismissDockNotice()
             AppStore.shared.stopBackupScheduler()
             AppStore.shared.stopProjectDocAutoSync()
             AppStore.shared.saveToDisk(immediate: true)

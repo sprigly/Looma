@@ -15,8 +15,8 @@ struct AppReleaseNote: Identifiable, Equatable {
 
 enum AppVersionInfo {
     /// Fallback semantic version when running outside an `.app` bundle (e.g., `swift run` / `swift test`).
-    static let fallbackSemanticVersion = "2.0.4"
-    static let fallbackBuildNumber = "36"
+    static let fallbackSemanticVersion = "2.0.5"
+    static let fallbackBuildNumber = "38"
 
     /// Public GitHub repository for open-source Releases & update checks.
     static let githubOwner = "sprigly"
@@ -26,6 +26,26 @@ enum AppVersionInfo {
 
     /// Curated user-facing release timeline shown in Settings -> About.
     static let releaseHistory: [AppReleaseNote] = [
+        AppReleaseNote(
+            version: "v2.0.5",
+            date: "2026-12-13",
+            title: "修复保存、备份恢复与 AI 权限等 12 项问题",
+            tag: "重要修复",
+            highlights: [
+                "连续编辑多篇文档或多个会话时，保存队列会按顺序写入，避免遗漏先前的修改。",
+                "保存失败时保留待写内容并显示重试入口。仍有内容未保存时，更新程序会取消自动重启。",
+                "整库恢复失败时回滚到原来的文档、会话和附件。若回滚中断，下次打开时会继续恢复。",
+                "同步项目文档时保留「我的笔记」中的手写内容。标题被改名、无法确定笔记位置时，会保留原文并提示。",
+                "AI 周报、项目候选和任务操作遵守当前读取范围，确认操作时会重新检查挂载权限。",
+                "关闭备份或切换到云端后，恢复前的安全快照不再写入旧的本地备份目录。",
+                "单独保存 AI 会话或删除独立文档后，定时备份和退出备份都能识别这些更改。",
+                "从备份恢复单个 AI 会话后，可撤销会话和附件的变更。后续手动编辑会受到保护。",
+                "在撤销期限内恢复刚删除的 AI 会话时，原附件仍可用。",
+                "迁移资料库时支持嵌套的附件目录和空目录，并保留未登记在索引中的文件。",
+                "本轮 AI 请求会使用选区和附件的提取正文，同名文件分别保留。后续对话继续使用摘要。",
+                "发现更新版本时会清理失效的暂存包。延后重启时会再次核对安装包版本，避免装错版本。"
+            ]
+        ),
         AppReleaseNote(
             version: "v2.0.4",
             date: "2026-12-05",

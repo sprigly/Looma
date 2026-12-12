@@ -1459,9 +1459,16 @@ struct DocumentsView: View {
                 formatSnippetBtn("提示卡", snippet: "\n> [!TIP] 提示\n> ")
                 formatSnippetBtn("代码", snippet: "\n```swift\n\n```")
                 Spacer()
-                Text(isAutoManaged ? "仅保留「## 我的笔记」下方手写内容" : "实时自动保存")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(isAutoManaged ? DS.sage : DS.inkTertiary)
+                if isAutoManaged && ProjectDocGenerator.existingHead(of: doc.content) == nil {
+                    Text("未识别笔记分隔行，已暂停自动更新")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DS.warmAmber)
+                        .help("请在自动检查末尾恢复分隔线 --- 和标题 ## 我的笔记。原文已保留。")
+                } else {
+                    Text(isAutoManaged ? "仅保留「## 我的笔记」下方手写内容" : "实时自动保存")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(isAutoManaged ? DS.sage : DS.inkTertiary)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 7)

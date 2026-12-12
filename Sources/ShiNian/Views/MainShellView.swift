@@ -41,13 +41,14 @@ struct MainShellView: View {
 
                 // Main Content Stage (no forced full-tree teardown animation = instant zero-lag switching)
                 VStack(spacing: 0) {
-                    if let loadError = store.storageLoadError {
+                    if let loadError = store.storageLoadError ?? store.storageWriteError {
+                        let readOnly = store.isStorageWriteLocked
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.shield.fill")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DS.danger)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("本地工作区已进入只读保护模式（未覆盖原始文件）")
+                                Text(readOnly ? "本地工作区已进入只读保护模式" : "部分更改尚未保存，请检查磁盘空间和目录权限")
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundStyle(DS.danger)
                                 Text(loadError)
@@ -60,8 +61,12 @@ struct MainShellView: View {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: store.dataDirectoryPath))
                             }
                             .buttonStyle(PillActionButtonStyle())
-                            Button("重新读取") {
-                                store.reloadFromDisk()
+                            Button(readOnly ? "重新读取" : "重试保存") {
+                                if readOnly {
+                                    store.reloadFromDisk()
+                                } else {
+                                    store.flushPendingWritesSync()
+                                }
                             }
                             .buttonStyle(PillActionButtonStyle(foreground: .white, background: DS.danger, border: .clear))
                         }
@@ -238,7 +243,6 @@ struct MainShellView: View {
                                 }
                             } else if updateManager.hasUnignoredUpdate(in: store.settings),
                                let release = updateManager.availableRelease {
-                                updateManager.downloadState = .idle
                                 updateManager.presentedRelease = release
                             } else {
                                 withAnimation(DS.springSnappy) {
